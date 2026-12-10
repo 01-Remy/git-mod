@@ -100,7 +100,7 @@ const fr = {
   branchSubmit: 'enregistrer',
 }
 
-type Texts = typeof fr
+export type Texts = typeof fr
 
 const en: Texts = {
   title: 'Git mod',

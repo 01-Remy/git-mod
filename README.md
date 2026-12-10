@@ -42,3 +42,69 @@ claude plugin install git-mod --marketplace 01-Remy/git-mod
 
 Dans l'app desktop : bouton + à côté de la zone de saisie, puis Plugins, Add marketplace avec `01-Remy/git-mod`,
 puis Add plugin.
+
+## Commande en ligne (sans Claude Code)
+
+`bin/git-mod` fait les mêmes actions que le panneau, depuis n'importe quel terminal. Il faut Node 22.18 ou plus récent,
+et aucune dépendance à installer. Pour l'avoir dans le PATH :
+
+```bash
+ln -s ~/dev/git-mod/bin/git-mod ~/.local/bin/git-mod
+```
+
+Sa config est un fichier à part, `~/.config/git-mod/config.json` (`git-mod config` affiche le chemin). Pour démarrer,
+reprendre celle du mod Claude Code, ou scanner un dossier :
+
+```bash
+git-mod import
+```
+
+```bash
+git-mod scan /var/www
+```
+
+Commandes : `status` (par défaut), `defaults`, `pull`, `switch <branche>`, `merged [--delete]`, `align`, `scan`,
+`repos`, `import`, `config`. `git-mod --help` les détaille. La suppression des branches fusionnées et l'alignement
+demandent une confirmation (`--yes` pour s'en passer dans un script). Une seule action qui modifie les dépôts tourne à
+la fois, même depuis deux terminaux. Code de sortie : 0 si tout est en ordre, 1 si un dépôt est à vérifier, 2 en cas
+d'erreur d'usage. Les réglages par dépôt (inclus, modifs gardées, branche corrigée) se changent dans le fichier de
+config ; les deux configs (mod et commande) sont indépendantes après l'import.
+
+## Développement
+
+La logique git est dans `core/` et ne dépend pas de Claude Code : elle reçoit un exécuteur de commandes, un test
+d'existence de dossier et les textes de la langue choisie (`core/env.ts`). `hooks/register.tsx` n'est que
+l'adaptateur Claude Code (état affiché, verrou « une action à la fois », panneau). Une autre interface (TUI, appli de
+bureau) peut réutiliser `core/` tel quel : c'est ce que fait la commande en ligne (`cli/`, lancée par `bin/git-mod`).
+
+Les dépendances de développement (TypeScript et les types Node) ne servent qu'aux vérifications ; le mod lui-même
+n'en a aucune :
+
+```bash
+npm install
+```
+
+Typage du mod, de la commande en ligne et de tous les tests :
+
+```bash
+npm run typecheck
+```
+
+Tests du cœur et de la commande en ligne contre de vrais dépôts git temporaires (Node 22.18 ou plus récent, git 2.32
+ou plus récent) :
+
+```bash
+npm run test:core
+```
+
+Test du panneau tel que Claude Code le dessine (terminal et bureau), avec un git simulé :
+
+```bash
+npm run test:panel
+```
+
+Vérification du mod tel que Claude Code le charge :
+
+```bash
+claude plugin validate .
+```
