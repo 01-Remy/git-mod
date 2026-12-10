@@ -42,3 +42,28 @@ claude plugin install git-mod --marketplace 01-Remy/git-mod
 
 Dans l'app desktop : bouton + à côté de la zone de saisie, puis Plugins, Add marketplace avec `01-Remy/git-mod`,
 puis Add plugin.
+
+## Développement
+
+La logique git est dans `core/` et ne dépend pas de Claude Code : elle reçoit un exécuteur de commandes, un test
+d'existence de dossier et les textes de la langue choisie (`core/env.ts`). `hooks/register.tsx` n'est que
+l'adaptateur Claude Code (état affiché, verrou « une action à la fois », panneau). Une autre interface (TUI, appli de
+bureau) peut réutiliser `core/` tel quel.
+
+Tests du cœur contre de vrais dépôts git temporaires (Node 22.18 ou plus récent, sans dépendance) :
+
+```bash
+node --import ./core-tests/register.mjs --test core-tests/core.spec.ts
+```
+
+Test du panneau tel que Claude Code le dessine (terminal et bureau), avec un git simulé :
+
+```bash
+claude plugin test .
+```
+
+Vérification du mod tel que Claude Code le charge :
+
+```bash
+claude plugin validate .
+```

@@ -1,0 +1,257 @@
+// Tests du cœur contre de vrais dépôts git, créés dans un dossier temporaire : un dépôt nu joue le serveur.
+// Lancement : node --import ./core-tests/register.mjs --test core-tests/core.spec.ts
+import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, beforeEach, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { RepoConf } from '../types'
+import * as actions from '../core/actions'
+import type { Ctx, RunResult } from '../core/env'
+import { texts } from '../core/i18n'
+import { scanRepos, withManualBranch } from '../core/scan'
+
+const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-core-'))
+
+// Git isolé de la config de la machine : identité fixe, branche initiale main, pas de config globale ni système.
+const gitConfig = join(sandbox, 'gitconfig')
+writeFileSync(gitConfig, '[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n')
+Object.assign(process.env, {
+  GIT_CONFIG_GLOBAL: gitConfig,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 'test',
+  GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  GIT_COMMITTER_NAME: 'test',
+  GIT_COMMITTER_EMAIL: 'test@example.invalid',
+  GIT_TERMINAL_PROMPT: '0',
+})
+
+const run = (argv: readonly string[], init?: { timeoutMs?: number }) =>
+  new Promise<RunResult>((resolve, reject) => {
+    execFile(argv[0] as string, argv.slice(1), { timeout: init?.timeoutMs ?? 30_000 }, (err, stdout, stderr) => {
+      const code = (err as { code?: unknown } | null)?.code
+      if (err && typeof code !== 'number') return reject(err)
+      resolve({ exitCode: typeof code === 'number' ? code : 0, stdout, stderr })
+    })
+  })
+
+const ctx: Ctx = { run, exists: async path => existsSync(path), t: texts('fr') }
+
+const sh = async (cwd: string, ...args: string[]) => {
+  const res = await run(['git', '-C', cwd, ...args])
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} : ${res.stderr}`)
+  return res.stdout.trim()
+}
+
+const commit = async (repo: string, file: string, content: string, message = `modifie ${file}`) => {
+  writeFileSync(join(repo, file), content)
+  await sh(repo, 'add', file)
+  await sh(repo, 'commit', '-q', '-m', message)
+}
+
+let n = 0
+// Un « serveur » (dépôt nu) avec un premier commit sur main, et un clone de travail.
+const setup = async () => {
+  const dir = join(sandbox, `case-${++n}`)
+  const server = join(dir, 'server.git')
+  const seed = join(dir, 'seed')
+  const work = join(dir, 'work', 'app')
+  mkdirSync(join(dir, 'work'), { recursive: true })
+  await run(['git', 'init', '-q', '--bare', server])
+  await run(['git', 'clone', '-q', server, seed])
+  await commit(seed, 'config.php', 'base\n', 'premier commit')
+  await sh(seed, 'push', '-q', 'origin', 'main')
+  await run(['git', 'clone', '-q', server, work])
+  const repo: RepoConf = {
+    path: work,
+    name: 'app',
+    isIncluded: true,
+    keepsLocal: false,
+    detectedBranch: 'main',
+    detectSource: 'server',
+    manualBranch: '',
+  }
+  return { dir, server, seed, work, repo }
+}
+
+after(() => rmSync(sandbox, { recursive: true, force: true }))
+
+describe('état et mise à jour', () => {
+  test('un clone propre sur sa branche par défaut est signalé à jour', async () => {
+    const { repo } = await setup()
+    const out = await actions.showStatus(ctx, [repo])
+    assert.equal(out.message, ctx.t.allClean)
+    assert.equal(out.rows[0]?.isOk, true)
+    assert.equal(out.rows[0]?.text, 'main')
+  })
+
+  test('un commit du serveur rend le dépôt « en retard »', async () => {
+    const { repo, seed } = await setup()
+    await commit(seed, 'readme.md', 'nouveau\n')
+    await sh(seed, 'push', '-q')
+    const out = await actions.showStatus(ctx, [repo])
+    assert.equal(out.rows[0]?.isOk, false)
+    assert.match(out.rows[0]?.note ?? '', /1 en retard/)
+  })
+
+  test('le pull garde les modifs locales, sans les mettre dans l\'index', async () => {
+    const { repo, seed, work } = await setup()
+    await commit(seed, 'readme.md', 'nouveau\n')
+    await sh(seed, 'push', '-q')
+    writeFileSync(join(work, 'config.php'), 'config de dev\n')
+    const out = await actions.pullCurrent(ctx, [{ ...repo, keepsLocal: true }])
+    assert.equal(out.message, ctx.t.allUpToDate)
+    assert.equal(readFileSync(join(work, 'readme.md'), 'utf8'), 'nouveau\n')
+    assert.equal(readFileSync(join(work, 'config.php'), 'utf8'), 'config de dev\n')
+    assert.equal(await sh(work, 'diff', '--cached', '--name-only'), '')
+    assert.equal(await sh(work, 'stash', 'list'), '')
+  })
+
+  test('en cas de conflit au retour des modifs locales, les fichiers sans conflit ne restent pas dans l\'index', async () => {
+    const { repo, seed, work } = await setup()
+    await commit(seed, 'autre.php', 'base\n')
+    await sh(seed, 'push', '-q')
+    await sh(work, 'pull', '-q')
+    await commit(seed, 'config.php', 'version serveur\n')
+    await sh(seed, 'push', '-q')
+    writeFileSync(join(work, 'config.php'), 'config de dev\n')
+    writeFileSync(join(work, 'autre.php'), 'modif locale\n')
+    const out = await actions.pullCurrent(ctx, [{ ...repo, keepsLocal: true }])
+    assert.match(out.rows[0]?.note ?? '', /conflit en réappliquant les modifs locales : config\.php/)
+    assert.equal(readFileSync(join(work, 'autre.php'), 'utf8'), 'modif locale\n')
+    assert.doesNotMatch(await sh(work, 'diff', '--cached', '--name-only'), /autre\.php/)
+  })
+
+  test('sans « garder les modifs locales », un dépôt modifié n\'est pas changé de branche', async () => {
+    const { repo, seed, work } = await setup()
+    await sh(seed, 'switch', '-q', '-c', 'ticket')
+    await sh(seed, 'push', '-q', 'origin', 'ticket')
+    writeFileSync(join(work, 'config.php'), 'config de dev\n')
+    const out = await actions.switchBranch(ctx, [repo], 'ticket')
+    assert.match(out.rows[0]?.note ?? '', new RegExp(ctx.t.dirtySkipped))
+    assert.equal(await sh(work, 'branch', '--show-current'), 'main')
+  })
+})
+
+describe('bascule de branche', () => {
+  test('bascule les seuls dépôts qui ont la branche, et la relie au serveur', async () => {
+    const a = await setup()
+    const b = await setup()
+    await sh(a.seed, 'switch', '-q', '-c', '1234-ticket')
+    await commit(a.seed, 'feature.php', 'x\n')
+    await sh(a.seed, 'push', '-q', 'origin', '1234-ticket')
+    const out = await actions.switchBranch(ctx, [a.repo, { ...b.repo, name: 'autre' }], '1234-ticket')
+    assert.equal(out.rows.length, 1)
+    assert.equal(out.message, ctx.t.onBranch(1, '1234-ticket'))
+    assert.equal(await sh(a.work, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/1234-ticket')
+    assert.equal(await sh(b.work, 'branch', '--show-current'), 'main')
+  })
+
+  test('refuse un nom de branche qui ressemble à une option', async () => {
+    const { repo } = await setup()
+    const out = await actions.switchBranch(ctx, [repo], '--force')
+    assert.equal(out.message, ctx.t.invalidBranch)
+  })
+
+  test('remet chaque dépôt sur sa branche par défaut', async () => {
+    const { repo, work } = await setup()
+    await sh(work, 'switch', '-q', '-c', 'travail')
+    const out = await actions.toDefaults(ctx, [repo])
+    assert.equal(out.message, ctx.t.allOnDefault)
+    assert.equal(await sh(work, 'branch', '--show-current'), 'main')
+  })
+})
+
+describe('branches fusionnées', () => {
+  test('trouve puis supprime les branches fusionnées, jamais les protégées ni la courante', async () => {
+    const { repo, work } = await setup()
+    for (const b of ['fini-1', 'fini-2', 'develop']) await sh(work, 'branch', b)
+    await sh(work, 'switch', '-q', '-c', 'en-cours')
+    const found = await actions.findMerged(ctx, [repo])
+    assert.deepEqual(found.cleanup?.[0]?.branches.sort(), ['fini-1', 'fini-2'])
+    const out = await actions.deleteMerged(ctx, found.cleanup ?? [])
+    assert.equal(out.message, ctx.t.deletedTotal(2, 0))
+    assert.deepEqual((await sh(work, 'branch', '--format=%(refname:short)')).split('\n').sort(), ['develop', 'en-cours', 'main'])
+  })
+
+  test('ne supprime pas une branche qui a reçu un commit depuis la recherche', async () => {
+    const { repo, work } = await setup()
+    await sh(work, 'branch', 'fini')
+    const found = await actions.findMerged(ctx, [repo])
+    await sh(work, 'switch', '-q', 'fini')
+    await commit(work, 'nouveau.php', 'x\n')
+    await sh(work, 'switch', '-q', 'main')
+    const out = await actions.deleteMerged(ctx, found.cleanup ?? [])
+    assert.equal(out.rows[0]?.isOk, false)
+    assert.match(await sh(work, 'branch'), /fini/)
+  })
+})
+
+describe('alignement sur le serveur', () => {
+  let c: Awaited<ReturnType<typeof setup>>
+  beforeEach(async () => {
+    c = await setup()
+    await commit(c.seed, 'serveur.php', 'serveur\n')
+    await sh(c.seed, 'push', '-q')
+    await commit(c.work, 'local.php', 'local\n')
+  })
+
+  test('sauvegarde la branche locale divergente puis la remet sur le serveur', async () => {
+    const status = await actions.showStatus(ctx, [c.repo])
+    assert.equal(status.rows[0]?.isDiverged, true)
+    const localHead = await sh(c.work, 'rev-parse', 'HEAD')
+    const out = await actions.alignDiverged(ctx, [c.repo])
+    assert.equal(out.message, ctx.t.alignedTotal(1))
+    assert.equal(await sh(c.work, 'rev-parse', 'HEAD'), await sh(c.work, 'rev-parse', '@{u}'))
+    const backup = await sh(c.work, 'branch', '--list', 'backup/*', '--format=%(refname:short)')
+    assert.match(backup, /^backup\/main-local-\d{8}-\d{6}$/)
+    assert.equal(await sh(c.work, 'rev-parse', backup), localHead)
+  })
+
+  test('n\'aligne pas quand un fichier non suivi serait écrasé', async () => {
+    writeFileSync(join(c.work, 'serveur.php'), 'à moi\n')
+    const out = await actions.alignDiverged(ctx, [c.repo])
+    assert.equal(out.rows[0]?.isOk, false)
+    assert.equal(readFileSync(join(c.work, 'serveur.php'), 'utf8'), 'à moi\n')
+    assert.equal(await sh(c.work, 'branch', '--list', 'backup/*'), '')
+  })
+})
+
+describe('scan et réglages', () => {
+  let c: Awaited<ReturnType<typeof setup>>
+  before(async () => {
+    c = await setup()
+    // Un dépôt imbriqué dans vendor ne doit pas être trouvé.
+    await run(['git', 'clone', '-q', c.server, join(c.work, 'vendor', 'lib')])
+  })
+
+  test('trouve les dépôts, détecte la branche du serveur et garde les réglages connus', async () => {
+    const root = join(c.dir, 'work')
+    const known = [{ ...c.repo, isIncluded: false, keepsLocal: true }]
+    const res = await scanRepos(ctx, `${root}/`, known)
+    assert.equal(res.found?.root, root)
+    assert.equal(res.found?.repos.length, 1)
+    const repo = res.found?.repos[0]
+    assert.equal(repo?.name, 'app')
+    assert.equal(repo?.detectedBranch, 'main')
+    assert.equal(repo?.detectSource, 'server')
+    assert.equal(repo?.isIncluded, false)
+    assert.equal(repo?.keepsLocal, true)
+    assert.equal(res.message, ctx.t.scanned(1, 0))
+  })
+
+  test('refuse un chemin relatif ou absent sans rien rendre à enregistrer', async () => {
+    assert.deepEqual(await scanRepos(ctx, 'www', []), { message: ctx.t.rootInvalid })
+    const missing = join(c.dir, 'absent')
+    assert.deepEqual(await scanRepos(ctx, missing, []), { message: ctx.t.rootMissing(missing) })
+  })
+
+  test('branche corrigée à la main', () => {
+    assert.equal(withManualBranch(c.repo, ' develop ')?.manualBranch, 'develop')
+    assert.equal(withManualBranch(c.repo, 'main')?.manualBranch, '')
+    assert.equal(withManualBranch(c.repo, '')?.manualBranch, '')
+    assert.equal(withManualBranch(c.repo, 'a..b'), null)
+  })
+})
