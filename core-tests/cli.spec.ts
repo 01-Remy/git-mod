@@ -1,12 +1,14 @@
 // Tests de la commande en ligne : le vrai lanceur bin/git-mod, contre de vrais dépôts git temporaires.
 // Lancement : npm run test:core
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+
+import { acquireLock } from '../cli/config'
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'git-mod')
 const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-cli-'))
@@ -147,6 +149,8 @@ describe('commande en ligne', () => {
     const busy = await gitMod('defaults')
     assert.equal(busy.code, 1)
     assert.match(busy.err, new RegExp(`processus ${process.pid}`))
+    // Le message donne le chemin du verrou à supprimer si aucune action ne tourne.
+    assert.match(busy.err, new RegExp(`supprime le verrou : ${lock}`))
     // Pid d'un processus qui n'existe plus.
     writeFileSync(lock, '999999999')
     const res = await gitMod('defaults')
@@ -162,5 +166,66 @@ describe('commande en ligne', () => {
     // Nom invalide : refusé par le cœur, aucune commande git lancée.
     const bad = await gitMod('switch', 'a..b')
     assert.match(bad.out, /Nom de branche invalide/)
+  })
+  test('config illisible : seuls scan et import la remplacent, et seulement avec --yes', async () => {
+    writeFileSync(env.GIT_MOD_CONFIG, '{ "repos": [')
+    const status = await gitMod('status')
+    assert.equal(status.code, 2)
+    assert.match(status.err, /Config illisible/)
+    assert.match(status.err, /git-mod scan <dossier> --yes/)
+    // Sans --yes, le fichier (peut-être juste mal édité) n'est pas touché.
+    assert.equal((await gitMod('scan', root)).code, 2)
+    assert.equal(readFileSync(env.GIT_MOD_CONFIG, 'utf8'), '{ "repos": [')
+    const rebuilt = await gitMod('scan', root, '--yes')
+    assert.equal(rebuilt.code, 0, rebuilt.err)
+    assert.equal(JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8')).repos[0].path, work)
+    // import --yes répare aussi.
+    writeFileSync(env.GIT_MOD_CONFIG, 'pas du json')
+    assert.equal((await gitMod('import', '--yes')).code, 0)
+    assert.equal((await gitMod('status')).code, 0)
+  })
+})
+
+describe('verrou', () => {
+  const configFile = join(sandbox, 'lock-case', 'config.json')
+  const lockFile = join(sandbox, 'lock-case', 'lock')
+
+  test('une seule prise à la fois, même dans un seul processus', () => {
+    const first = acquireLock(configFile)
+    assert.ok('release' in first)
+    assert.equal(readFileSync(lockFile, 'utf8'), String(process.pid))
+    const second = acquireLock(configFile)
+    assert.ok('busyPid' in second && second.busyPid === String(process.pid) && second.path === lockFile)
+    first.release()
+    assert.equal(existsSync(lockFile), false)
+    const third = acquireLock(configFile)
+    assert.ok('release' in third)
+    third.release()
+  })
+
+  test('un verrou vide (ancienne version interrompue) est repris', () => {
+    writeFileSync(lockFile, '')
+    const lock = acquireLock(configFile)
+    assert.ok('release' in lock)
+    assert.equal(readFileSync(lockFile, 'utf8'), String(process.pid))
+    lock.release()
+  })
+
+  test('libérer ne retire jamais le verrou posé par un autre processus', () => {
+    const lock = acquireLock(configFile)
+    assert.ok('release' in lock)
+    // Un autre processus a repris le verrou entre-temps.
+    writeFileSync(lockFile, '424242')
+    lock.release()
+    assert.equal(readFileSync(lockFile, 'utf8'), '424242')
+    rmSync(lockFile)
+  })
+
+  test('aucun fichier temporaire ne reste à côté du verrou', () => {
+    writeFileSync(lockFile, '999999999')
+    const lock = acquireLock(configFile)
+    assert.ok('release' in lock)
+    lock.release()
+    assert.deepEqual(readdirSync(dirname(lockFile)), [])
   })
 })

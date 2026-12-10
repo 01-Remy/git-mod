@@ -26,11 +26,13 @@ Les réglages par dépôt (inclus, modifs gardées, branche manuelle) se changen
   noConfig: (path: string) =>
     `Aucune config dans ${path}.\nLance « git-mod import » pour reprendre celle du mod Claude Code, ou « git-mod scan <dossier> ».`,
   noRepos: 'Aucun dépôt inclus : lance « git-mod scan <dossier> » ou inclus-en dans la config.',
-  badConfig: (path: string, e: string) => `Config illisible (${path}) : ${e}`,
+  badConfig: (path: string, e: string) =>
+    `Config illisible (${path}) : ${e}\nCorrige le fichier, ou remplace-le avec « git-mod import --yes » ou « git-mod scan <dossier> --yes ».`,
   imported: (n: number, from: string, to: string) => `${n} dépôt(s) repris depuis ${from}\nConfig enregistrée dans ${to}`,
   importNotFound: 'Aucune config du mod Claude Code trouvée dans ~/.claude/plugins/store.',
   importExists: (path: string) => `Une config existe déjà (${path}) : ajoute --yes pour la remplacer.`,
-  busy: (pid: string) => `Une autre action git-mod est en cours (processus ${pid}).`,
+  busy: (pid: string, lock: string) =>
+    `Une autre action git-mod est en cours (processus ${pid}).\nSi aucune ne tourne, supprime le verrou : ${lock}`,
   confirm: 'Confirmer ? [o/N] ',
   isYes: (answer: string) => /^(o|oui|y|yes)$/i.test(answer.trim()),
   needsTty: 'Confirmation impossible sans terminal : ajoute --yes.',
@@ -64,11 +66,13 @@ Per-repository settings (included, local changes kept, manual branch) are edited
   noConfig: (path: string) =>
     `No config in ${path}.\nRun "git-mod import" to take over the Claude Code mod's config, or "git-mod scan <folder>".`,
   noRepos: 'No included repository: run "git-mod scan <folder>" or include some in the config.',
-  badConfig: (path: string, e: string) => `Unreadable config (${path}): ${e}`,
+  badConfig: (path: string, e: string) =>
+    `Unreadable config (${path}): ${e}\nFix the file, or replace it with "git-mod import --yes" or "git-mod scan <folder> --yes".`,
   imported: (n: number, from: string, to: string) => `${n} repository(ies) taken from ${from}\nConfig saved to ${to}`,
   importNotFound: 'No Claude Code mod config found in ~/.claude/plugins/store.',
   importExists: (path: string) => `A config already exists (${path}): add --yes to replace it.`,
-  busy: (pid: string) => `Another git-mod action is running (process ${pid}).`,
+  busy: (pid: string, lock: string) =>
+    `Another git-mod action is running (process ${pid}).\nIf none is, delete the lock: ${lock}`,
   confirm: 'Confirm? [y/N] ',
   isYes: (answer: string) => /^(y|yes)$/i.test(answer.trim()),
   needsTty: 'Cannot confirm without a terminal: add --yes.',

@@ -85,12 +85,21 @@ const ask = async (question: string) => {
 const main = async (argv: string[]): Promise<number> => {
   const args = parseArgs(argv)
   const file = configPath()
-  let stored: Config | null
+  let stored: Config | null = null
+  // Config illisible : seuls scan et import, qui la reconstruisent, peuvent passer outre, et seulement avec --yes,
+  // pour ne pas écraser sans le vouloir un fichier édité à la main qui n'aurait qu'une faute de frappe.
+  let broken = ''
   try {
     stored = loadConfig(file)
   } catch (err) {
-    console.error(cliTexts('fr').badConfig(file, err instanceof Error ? err.message : String(err)))
-    return USAGE
+    broken = err instanceof Error ? err.message : String(err)
+  }
+  if (broken) {
+    const canRebuild = (args.command === 'scan' || args.command === 'import') && args.isYes
+    if (!canRebuild && !args.isHelp && args.command !== 'config') {
+      console.error(cliTexts('fr').badConfig(file, broken))
+      return USAGE
+    }
   }
   const conf = stored ?? DEFAULT_CONFIG
   const c = cliTexts(conf.lang)
@@ -116,7 +125,7 @@ const main = async (argv: string[]): Promise<number> => {
   const locked = async (work: () => Promise<number>) => {
     const lock = acquireLock(file)
     if ('busyPid' in lock) {
-      console.error(c.busy(lock.busyPid))
+      console.error(c.busy(lock.busyPid, lock.path))
       return TO_CHECK
     }
     try {
@@ -156,7 +165,8 @@ const main = async (argv: string[]): Promise<number> => {
       if (!out.found) return TO_CHECK
       const { root, repos } = out.found
       // Réglages relus au moment d'enregistrer : une modif du fichier pendant le scan est gardée.
-      const current = loadConfig(file) ?? conf
+      // Config illisible remplacée avec --yes : on repart des valeurs par défaut.
+      const current = (broken ? null : loadConfig(file)) ?? conf
       saveConfig(file, { ...current, root, repos: keepSettings(repos, current.repos), scannedAt: now() })
       return OK
     })

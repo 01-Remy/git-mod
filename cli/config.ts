@@ -1,5 +1,6 @@
 // Config de la commande en ligne : un fichier JSON à part, indépendant du stockage de Claude Code.
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -74,24 +75,65 @@ const isAlive = (pid: number) => {
   }
 }
 
-// Pose le verrou ou rend le pid de l'action déjà en cours. Un verrou laissé par un processus mort est repris.
-export const acquireLock = (configFile: string): { release: () => void } | { busyPid: string } => {
+const readOrNull = (path: string) => {
+  try {
+    return readFileSync(path, 'utf8').trim()
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
+const unique = (path: string, tag: string) => `${path}.${tag}.${process.pid}.${randomBytes(4).toString('hex')}`
+
+// Crée le verrou d'un coup, pid compris : le pid est écrit dans un fichier à part, puis relié sous le nom du verrou.
+// Le lien échoue si le verrou existe déjà, et un verrou n'est jamais visible vide.
+const tryCreate = (path: string) => {
+  const tmp = unique(path, 'new')
+  writeFileSync(tmp, String(process.pid))
+  try {
+    linkSync(tmp, path)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw err
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+
+export type Lock = { release: () => void } | { busyPid: string; path: string }
+
+// Pose le verrou ou rend le pid de l'action déjà en cours. Un verrou laissé par un processus mort (ou vide, laissé
+// par une ancienne version) est repris.
+export const acquireLock = (configFile: string): Lock => {
   const path = join(dirname(configFile), 'lock')
   mkdirSync(dirname(path), { recursive: true })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(path, 'wx')
-      writeFileSync(fd, String(process.pid))
-      closeSync(fd)
-      return { release: () => rmSync(path, { force: true }) }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-      const pid = readFileSync(path, 'utf8').trim()
-      // Vide : l'autre processus vient de créer le verrou et n'a pas encore écrit son pid.
-      if (!pid) return { busyPid: '?' }
-      if (isAlive(Number(pid))) return { busyPid: pid }
-      rmSync(path, { force: true })
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (tryCreate(path)) {
+      // Ne retire que son propre verrou, jamais celui qu'un autre processus aurait posé entre-temps.
+      return { release: () => readOrNull(path) === String(process.pid) && rmSync(path, { force: true }) }
     }
+    const holder = readOrNull(path)
+    if (holder === null) continue
+    if (isAlive(Number(holder))) return { busyPid: holder, path }
+    // Reprise d'un verrou mort : le renommage n'a qu'un gagnant. Si le fichier déplacé n'est plus celui qu'on a lu,
+    // un autre processus l'a repris et recréé entre-temps : on le remet en place (sans rien écraser) et on recommence.
+    const grave = unique(path, 'stale')
+    try {
+      renameSync(path, grave)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw err
+    }
+    if (readOrNull(grave) !== holder) {
+      try {
+        linkSync(grave, path)
+      } catch {
+        // Un troisième processus a déjà posé un verrou : c'est lui qui le détient.
+      }
+    }
+    rmSync(grave, { force: true })
   }
-  return { busyPid: '?' }
+  return { busyPid: readOrNull(path) || '?', path }
 }
