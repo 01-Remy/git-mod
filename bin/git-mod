@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lanceur de la commande git-mod : Node exécute directement le TypeScript (Node 22.18 ou plus récent).
+set -e
+# Suit les liens : le lanceur peut être relié depuis ~/.local/bin.
+self=$(readlink -f "$0")
+repo=$(dirname "$(dirname "$self")")
+major=$(node -p 'process.versions.node.split(".").map(Number).reduce((a, n, i) => i < 2 ? a * 1000 + n : a, 0)' 2>/dev/null || echo 0)
+if [ "$major" -lt 22018 ]; then
+  echo "git-mod : Node 22.18 ou plus récent requis (trouvé : $(node --version 2>/dev/null || echo aucun))." >&2
+  exit 2
+fi
+exec node --disable-warning=ExperimentalWarning --import "$repo/node/register.mjs" "$repo/cli/main.ts" "$@"

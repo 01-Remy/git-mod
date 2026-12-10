@@ -1,0 +1,14 @@
+{
+  "name": "git-mod",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "test:core": "node --import ./node/register.mjs --test core-tests/core.spec.ts core-tests/cli.spec.ts",
+    "test:panel": "claude plugin test ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}

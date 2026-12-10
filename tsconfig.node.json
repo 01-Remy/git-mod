@@ -1,0 +1,9 @@
+{
+  // Code exécuté par Node (commande en ligne, tests du cœur) : mêmes règles que le mod, plus les types Node.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["./node_modules/@types", "./.claude-plugin/types"],
+    "types": ["node"]
+  },
+  "include": ["cli", "core-tests"]
+}

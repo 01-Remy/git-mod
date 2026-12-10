@@ -1,5 +1,5 @@
 // Tests du cœur contre de vrais dépôts git, créés dans un dossier temporaire : un dépôt nu joue le serveur.
-// Lancement : node --import ./core-tests/register.mjs --test core-tests/core.spec.ts
+// Lancement : npm run test:core (node --import ./node/register.mjs --test core-tests/core.spec.ts)
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,7 @@ import type { RepoConf } from '../types'
 import * as actions from '../core/actions'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
-import { scanRepos, withManualBranch } from '../core/scan'
+import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
 
 const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-core-'))
 
@@ -240,6 +240,40 @@ describe('scan et réglages', () => {
     assert.equal(repo?.isIncluded, false)
     assert.equal(repo?.keepsLocal, true)
     assert.equal(res.message, ctx.t.scanned(1, 0))
+  })
+
+  test('hors réseau : la branche du serveur déjà connue reste, un nouveau dépôt prend la branche connue en local', async () => {
+    const root = join(c.dir, 'work')
+    // Le serveur ne répond pas : ls-remote échoue, comme sans réseau ou sans agent SSH.
+    const offline: Ctx = {
+      ...ctx,
+      run: (argv, init) =>
+        argv.includes('ls-remote') ? Promise.resolve({ exitCode: 128, stdout: '', stderr: 'fatal: injoignable' }) : run(argv, init),
+    }
+    const known = [{ ...c.repo, detectedBranch: 'develop', detectSource: 'server' as const }]
+    const kept = (await scanRepos(offline, root, known)).found?.repos[0]
+    assert.equal(kept?.detectedBranch, 'develop')
+    assert.equal(kept?.detectSource, 'server')
+    // Sans valeur connue, repli sur origin/HEAD posé par le clone.
+    const fresh = (await scanRepos(offline, root, [])).found?.repos[0]
+    assert.equal(fresh?.detectedBranch, 'main')
+    assert.equal(fresh?.detectSource, 'local')
+  })
+
+  test('keepSettings reprend les réglages lus au moment d\'enregistrer', () => {
+    const scanned = { ...c.repo, isIncluded: true, keepsLocal: false, manualBranch: '', detectedBranch: 'main', detectSource: 'server' as const }
+    // Pendant le scan, l'utilisateur a exclu le dépôt et choisi de garder ses modifs.
+    const current = { ...c.repo, isIncluded: false, keepsLocal: true, manualBranch: 'develop', detectedBranch: 'old', detectSource: 'local' as const }
+    const [merged] = keepSettings([scanned], [current])
+    assert.equal(merged?.isIncluded, false)
+    assert.equal(merged?.keepsLocal, true)
+    assert.equal(merged?.manualBranch, 'develop')
+    // Une détection plus sûre remplace la valeur connue.
+    assert.equal(merged?.detectedBranch, 'main')
+    assert.equal(merged?.detectSource, 'server')
+    // Un dépôt inconnu est rendu tel quel.
+    const other = { ...scanned, path: '/ailleurs' }
+    assert.deepEqual(keepSettings([other], [current]), [other])
   })
 
   test('refuse un chemin relatif ou absent sans rien rendre à enregistrer', async () => {

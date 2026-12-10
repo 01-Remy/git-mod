@@ -31,30 +31,58 @@ export const detectDefault = async (ctx: Ctx, path: string) => {
 
 export type ScanResult = { message: string; found?: { root: string; repos: RepoConf[] } }
 
-// Scanne `rootInput` et rend la nouvelle liste de dépôts, en gardant les réglages des dépôts déjà connus.
+// Fiabilité d'une détection : une valeur moins sûre ne remplace jamais une valeur plus sûre déjà connue.
+const RELIABILITY = { unknown: 0, local: 1, server: 2 } as const
+
+// Reporte sur les dépôts trouvés les réglages des dépôts déjà connus (inclus, modifs gardées, branche manuelle).
+// La branche détectée garde la valeur connue quand la nouvelle détection est moins sûre : un scan hors réseau ou
+// sans agent SSH ne doit pas effacer la branche annoncée plus tôt par le serveur.
+// À appeler au moment d'enregistrer, avec la liste connue lue à cet instant : un réglage changé pendant le scan
+// est ainsi conservé.
+export const keepSettings = (found: RepoConf[], known: RepoConf[]): RepoConf[] => {
+  const byPath = new Map(known.map(r => [r.path, r]))
+  return found.map(repo => {
+    const previous = byPath.get(repo.path)
+    if (!previous) return repo
+    const isLessSure = RELIABILITY[repo.detectSource] < RELIABILITY[previous.detectSource]
+    return {
+      ...repo,
+      isIncluded: previous.isIncluded,
+      keepsLocal: previous.keepsLocal,
+      manualBranch: previous.manualBranch,
+      ...(isLessSure && previous.detectedBranch
+        ? { detectedBranch: previous.detectedBranch, detectSource: previous.detectSource }
+        : {}),
+    }
+  })
+}
+
+// Scanne `rootInput` (obligatoire : chaque hôte choisit où il range la racine et la passe ici) et rend la nouvelle
+// liste de dépôts, avec les réglages de `known` reportés par keepSettings.
 // Rien n'est enregistré ici : `found` absent veut dire que le dossier est refusé et que la config ne change pas.
+// L'hôte doit réappliquer keepSettings avec sa liste du moment quand il enregistre, le scan pouvant durer.
 export const scanRepos = async (ctx: Ctx, rootInput: string, known: RepoConf[]): Promise<ScanResult> => {
   const { t } = ctx
   const root = normalizeRoot(rootInput)
   if (!root.startsWith('/')) return { message: t.rootInvalid }
   if (!(await ctx.exists(root))) return { message: t.rootMissing(root) }
   const paths = await findRepos(ctx, root)
-  const byPath = new Map(known.map(r => [r.path, r]))
   // Une requête à la fois : en parallèle, le serveur git en refuse une partie.
-  const repos = await mapLimit(paths, 1, async (path): Promise<RepoConf> => {
-    const detected = await detectDefault(ctx, path)
-    const previous = byPath.get(path)
+  const detected = await mapLimit(paths, 1, async (path): Promise<RepoConf> => {
+    const { branch, source } = await detectDefault(ctx, path)
     return {
       path,
       name: path.slice(root.length + 1) || path,
-      isIncluded: previous?.isIncluded ?? true,
-      keepsLocal: previous?.keepsLocal ?? false,
-      manualBranch: previous?.manualBranch ?? '',
-      detectedBranch: detected.branch,
-      detectSource: detected.source,
+      isIncluded: true,
+      keepsLocal: false,
+      manualBranch: '',
+      detectedBranch: branch,
+      detectSource: source,
     }
   })
-  const added = repos.filter(r => !byPath.has(r.path)).length
+  const repos = keepSettings(detected, known)
+  const knownPaths = new Set(known.map(r => r.path))
+  const added = repos.filter(r => !knownPaths.has(r.path)).length
   return { message: t.scanned(repos.length, added), found: { root, repos } }
 }
 

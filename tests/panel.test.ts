@@ -1,7 +1,7 @@
 // Le panneau tel que Claude Code le dessine, sur le terminal et sur le bureau, avec un git simulé :
 // le test répond lui-même à $.process.run et $.fs.exists, sous le mod.
 // Lancement : claude plugin test .
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 const ROOT = '/srv/www'
 const APP = `${ROOT}/app`
@@ -12,9 +12,9 @@ const ko = (stderr = '') => ({ ...ok(), exitCode: 1, stderr })
 
 // Un seul dépôt, sur une branche de ticket au départ ; le serveur a main (défaut) et 1234-ticket.
 const fakeGit = () => {
-  const state = { branch: 'ticket', local: ['main', 'ticket'], remote: ['main', '1234-ticket'] }
+  const state = { branch: 'ticket', local: ['main', 'ticket'], remote: ['main', '1234-ticket'], repos: [APP] }
   const answer = (argv: readonly string[]) => {
-    if (argv[0] === 'find') return ok(`${APP}/.git\n`)
+    if (argv[0] === 'find') return ok(state.repos.map(r => `${r}/.git\n`).join(''))
     const args = argv.slice(3)
     const [cmd, ...rest] = args
     if (cmd === 'branch' && rest[0] === '--show-current') return ok(`${state.branch}\n`)
@@ -41,7 +41,42 @@ const fakeGit = () => {
   return { state, answer }
 }
 
+// Branchements communs : git simulé, dossier racine, placement du panneau et notifications.
+const setup = (on: Parameters<TestBody>[1]) => {
+  mock.store(on)
+  const git = fakeGit()
+  on('process.run', async (_$, e) => ({ value: git.answer(e.argv) }))
+  on('fs.exists', async (_$, e) => ({ value: e.path === ROOT }))
+  on('ui.open', async () => ({ value: { isPlaced: true as const } }))
+  on('ui.toast', async () => ({ value: undefined }))
+  return git
+}
+
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`panneau sur ${surface} : le champ de branche se ferme quand un scan retire le dépôt`, async ($, on) => {
+    const git = setup(on)
+    await $.command.run({ command: 'git-mod', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 100 } })
+    const ui = await $.ui.mount({ plugin: 'git-mod', surface, component: 'Pane', requestId: 'git-mod', props: PANE })
+    await ui.input({ key: 'root', text: ROOT })
+    await ui.press({ key: 'scan' })
+
+    // Un nom invalide garde le champ ouvert pour être corrigé.
+    await ui.press({ key: `br-${APP}` })
+    await ui.input({ key: `edit-${APP}`, text: '--force' })
+    expect(await ui.find({ key: `edit-${APP}` })).toBeDefined()
+
+    // Le dépôt disparaît au scan suivant, puis revient : le champ ne doit pas se rouvrir tout seul.
+    git.state.repos = []
+    await ui.press({ key: 'scan' })
+    expect(await ui.find({ key: `br-${APP}` })).toBeUndefined()
+    git.state.repos = [APP]
+    await ui.press({ key: 'scan' })
+    expect(await ui.find({ key: `br-${APP}` })).toBeDefined()
+    expect(await ui.find({ key: `edit-${APP}` })).toBeUndefined()
+
+    await ui.unmount()
+  })
+
   test(`panneau sur ${surface} : réglages, scan, état, branches par défaut, bascule`, async ($, on) => {
     mock.store(on)
     const git = fakeGit()

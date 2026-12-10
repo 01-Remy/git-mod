@@ -7,7 +7,7 @@ import type { Outcome } from '../core/actions'
 import type { Ctx } from '../core/env'
 import { texts } from '../core/i18n'
 import type { Texts } from '../core/i18n'
-import { normalizeRoot, scanRepos, withManualBranch } from '../core/scan'
+import { keepSettings, normalizeRoot, scanRepos, withManualBranch } from '../core/scan'
 import { baseOf, now } from '../core/util'
 
 // Ce module n'est que l'adaptateur Claude Code : état affiché, verrou d'action et panneau.
@@ -124,7 +124,12 @@ const scan = ($: EngineInterface, rootInput?: string) =>
   withCore($, t => t.scanAction, async ctx => {
     const conf = await read($, config)
     const { message, found } = await scanRepos(ctx, rootInput ?? conf.root, conf.repos)
-    if (found) await saveConfig($, c => ({ ...c, root: found.root, repos: found.repos, scannedAt: now() }))
+    if (found) {
+      // Réglages repris de la config du moment, pas de celle lue avant le scan : une case cochée pendant le scan reste.
+      await saveConfig($, c => ({ ...c, root: found.root, repos: keepSettings(found.repos, c.repos), scannedAt: now() }))
+      // Le dépôt en cours d'édition n'existe plus : son champ ne doit pas rouvrir s'il revient à un scan suivant.
+      await update($, view, v => (found.repos.some(r => r.path === v.editing) ? v : { ...v, editing: '' }))
+    }
     return { rows: [], message }
   })
 
@@ -137,8 +142,9 @@ const editRepo = ($: EngineInterface, path: string, change: (r: RepoConf) => Rep
 const setManualBranch = async ($: EngineInterface, path: string, value: string) => {
   const repo = (await read($, config)).repos.find(r => r.path === path)
   // Nom invalide : le champ reste ouvert pour être corrigé.
-  if (!repo || !withManualBranch(repo, value)) return
-  await editRepo($, path, r => withManualBranch(r, value) ?? r)
+  if (repo && !withManualBranch(repo, value)) return
+  // Dépôt retiré entre-temps (re-scan) : rien à enregistrer, on ferme quand même le champ.
+  if (repo) await editRepo($, path, r => withManualBranch(r, value) ?? r)
   await update($, view, v => ({ ...v, editing: '' }))
 }
 
