@@ -1,6 +1,6 @@
 // Commande en ligne git-mod : les actions du cœur, sans Claude Code. Lancement : bin/git-mod.
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { copyFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 
 import type { Config, RepoConf, Row } from '../types'
@@ -121,6 +121,14 @@ const main = async (argv: string[]): Promise<number> => {
     return c.isYes(await ask(c.confirm))
   }
 
+  // Avant de remplacer une config illisible : une copie, pour retrouver les réglages d'un fichier juste mal édité.
+  const backupBroken = () => {
+    if (!broken) return
+    const backup = `${file}.bak`
+    copyFileSync(file, backup)
+    console.log(c.backedUp(backup))
+  }
+
   // Une action qui modifie des dépôts ou la config à la fois, même lancée depuis deux terminaux.
   const locked = async (work: () => Promise<number>) => {
     const lock = acquireLock(file)
@@ -152,6 +160,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
     return locked(async () => {
       const imported = readClaudeStore(from)
+      backupBroken()
       saveConfig(file, imported)
       console.log(c.imported(imported.repos.length, from, file))
       return OK
@@ -167,6 +176,7 @@ const main = async (argv: string[]): Promise<number> => {
       // Réglages relus au moment d'enregistrer : une modif du fichier pendant le scan est gardée.
       // Config illisible remplacée avec --yes : on repart des valeurs par défaut.
       const current = (broken ? null : loadConfig(file)) ?? conf
+      backupBroken()
       saveConfig(file, { ...current, root, repos: keepSettings(repos, current.repos), scannedAt: now() })
       return OK
     })

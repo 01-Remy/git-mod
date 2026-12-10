@@ -104,36 +104,66 @@ const tryCreate = (path: string) => {
 
 export type Lock = { release: () => void } | { busyPid: string; path: string }
 
-// Pose le verrou ou rend le pid de l'action déjà en cours. Un verrou laissé par un processus mort (ou vide, laissé
-// par une ancienne version) est repris.
+// Âge d'un fichier en millisecondes, ou null s'il n'existe plus.
+const ageMs = (path: string) => {
+  try {
+    return Date.now() - statSync(path).mtimeMs
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+// Un verrou est périmé si son processus est mort. Vide, il ne l'est qu'après quelques secondes : l'ancienne version
+// créait le fichier puis écrivait son pid, et un fichier tout juste vide peut être celui d'une action qui démarre.
+const EMPTY_GRACE_MS = 2_000
+const isStale = (content: string, path: string) =>
+  content === '' ? (ageMs(path) ?? 0) >= EMPTY_GRACE_MS : !isAlive(Number(content))
+
+// La reprise elle-même est réservée à un seul processus, par un dossier créé de façon atomique. Il n'est tenu que le
+// temps de relire et retirer le verrou mort ; s'il traîne (processus tué à ce moment-là), il est repris après 10 s.
+const RECLAIM_STALE_MS = 10_000
+const takeReclaim = (guard: string) => {
+  try {
+    mkdirSync(guard)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    if ((ageMs(guard) ?? 0) > RECLAIM_STALE_MS) rmSync(guard, { recursive: true, force: true })
+    return false
+  }
+}
+
+// Pose le verrou ou rend le pid de l'action déjà en cours. Un verrou laissé par un processus mort (ou vide depuis
+// plus de quelques secondes) est repris.
+// Pourquoi c'est sûr : seule la création par lien pose un verrou, et elle échoue tant que le fichier existe ; le
+// seul retrait d'un verrou mort se fait sous le verrou de reprise, après avoir revérifié qu'il est toujours mort.
+// Un verrou vivant ne peut donc jamais être retiré par un autre processus.
 export const acquireLock = (configFile: string): Lock => {
   const path = join(dirname(configFile), 'lock')
+  const guard = `${path}.reclaim`
   mkdirSync(dirname(path), { recursive: true })
-  for (let attempt = 0; attempt < 5; attempt++) {
+  const deadline = Date.now() + 3_000
+  while (Date.now() < deadline) {
     if (tryCreate(path)) {
       // Ne retire que son propre verrou, jamais celui qu'un autre processus aurait posé entre-temps.
       return { release: () => readOrNull(path) === String(process.pid) && rmSync(path, { force: true }) }
     }
     const holder = readOrNull(path)
     if (holder === null) continue
-    if (isAlive(Number(holder))) return { busyPid: holder, path }
-    // Reprise d'un verrou mort : le renommage n'a qu'un gagnant. Si le fichier déplacé n'est plus celui qu'on a lu,
-    // un autre processus l'a repris et recréé entre-temps : on le remet en place (sans rien écraser) et on recommence.
-    const grave = unique(path, 'stale')
+    if (!isStale(holder, path)) return { busyPid: holder || '?', path }
+    if (!takeReclaim(guard)) {
+      sleep(20)
+      continue
+    }
     try {
-      renameSync(path, grave)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
-      throw err
+      const current = readOrNull(path)
+      if (current !== null && isStale(current, path)) rmSync(path, { force: true })
+    } finally {
+      rmSync(guard, { recursive: true, force: true })
     }
-    if (readOrNull(grave) !== holder) {
-      try {
-        linkSync(grave, path)
-      } catch {
-        // Un troisième processus a déjà posé un verrou : c'est lui qui le détient.
-      }
-    }
-    rmSync(grave, { force: true })
   }
   return { busyPid: readOrNull(path) || '?', path }
 }

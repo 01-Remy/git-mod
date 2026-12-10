@@ -31,6 +31,7 @@ Les réglages par dépôt (inclus, modifs gardées, branche manuelle) se changen
   imported: (n: number, from: string, to: string) => `${n} dépôt(s) repris depuis ${from}\nConfig enregistrée dans ${to}`,
   importNotFound: 'Aucune config du mod Claude Code trouvée dans ~/.claude/plugins/store.',
   importExists: (path: string) => `Une config existe déjà (${path}) : ajoute --yes pour la remplacer.`,
+  backedUp: (path: string) => `Ancienne config illisible copiée dans ${path}`,
   busy: (pid: string, lock: string) =>
     `Une autre action git-mod est en cours (processus ${pid}).\nSi aucune ne tourne, supprime le verrou : ${lock}`,
   confirm: 'Confirmer ? [o/N] ',
@@ -71,6 +72,7 @@ Per-repository settings (included, local changes kept, manual branch) are edited
   imported: (n: number, from: string, to: string) => `${n} repository(ies) taken from ${from}\nConfig saved to ${to}`,
   importNotFound: 'No Claude Code mod config found in ~/.claude/plugins/store.',
   importExists: (path: string) => `A config already exists (${path}): add --yes to replace it.`,
+  backedUp: (path: string) => `Unreadable old config copied to ${path}`,
   busy: (pid: string, lock: string) =>
     `Another git-mod action is running (process ${pid}).\nIf none is, delete the lock: ${lock}`,
   confirm: 'Confirm? [y/N] ',

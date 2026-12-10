@@ -1,7 +1,7 @@
 // Tests de la commande en ligne : le vrai lanceur bin/git-mod, contre de vrais dépôts git temporaires.
 // Lancement : npm run test:core
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -178,10 +178,14 @@ describe('commande en ligne', () => {
     assert.equal(readFileSync(env.GIT_MOD_CONFIG, 'utf8'), '{ "repos": [')
     const rebuilt = await gitMod('scan', root, '--yes')
     assert.equal(rebuilt.code, 0, rebuilt.err)
+    // L'ancien fichier est gardé à côté, pour retrouver ses réglages.
+    assert.match(rebuilt.out, /copiée dans .*config\.json\.bak/)
+    assert.equal(readFileSync(`${env.GIT_MOD_CONFIG}.bak`, 'utf8'), '{ "repos": [')
     assert.equal(JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8')).repos[0].path, work)
     // import --yes répare aussi.
     writeFileSync(env.GIT_MOD_CONFIG, 'pas du json')
     assert.equal((await gitMod('import', '--yes')).code, 0)
+    assert.equal(readFileSync(`${env.GIT_MOD_CONFIG}.bak`, 'utf8'), 'pas du json')
     assert.equal((await gitMod('status')).code, 0)
   })
 })
@@ -203,8 +207,14 @@ describe('verrou', () => {
     third.release()
   })
 
-  test('un verrou vide (ancienne version interrompue) est repris', () => {
+  test('un verrou vide est repris s\'il est ancien, respecté s\'il vient d\'être créé', () => {
+    // Tout juste créé : peut-être une ancienne version qui n'a pas encore écrit son pid.
     writeFileSync(lockFile, '')
+    const fresh = acquireLock(configFile)
+    assert.ok('busyPid' in fresh && fresh.busyPid === '?')
+    // Vide depuis une minute : laissé par un processus interrompu.
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lockFile, old, old)
     const lock = acquireLock(configFile)
     assert.ok('release' in lock)
     assert.equal(readFileSync(lockFile, 'utf8'), String(process.pid))
@@ -219,6 +229,29 @@ describe('verrou', () => {
     lock.release()
     assert.equal(readFileSync(lockFile, 'utf8'), '424242')
     rmSync(lockFile)
+  })
+
+  test('plusieurs processus qui reprennent tour à tour un verrou mort ne sont jamais deux à la fois', async () => {
+    const log = join(sandbox, 'lock-case', 'sections.log')
+    mkdirSync(dirname(lockFile), { recursive: true })
+    writeFileSync(lockFile, '999999999')
+    const worker = join(dirname(fileURLToPath(import.meta.url)), 'lock-worker.ts')
+    const loader = join(dirname(fileURLToPath(import.meta.url)), '..', 'node', 'register.mjs')
+    const runs = Array.from({ length: 16 }, () =>
+      exec(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', loader, worker, configFile, log]),
+    )
+    const codes = (await Promise.all(runs)).map(r => r.code)
+    assert.deepEqual(codes, Array(16).fill(0))
+    const lines = readFileSync(log, 'utf8').trim().split('\n')
+    assert.equal(lines.length, 32)
+    // Chaque entrée est suivie de la sortie du même processus : aucune section ne se chevauche.
+    for (let i = 0; i < lines.length; i += 2) {
+      const [, pid] = (lines[i] ?? '').split(' ')
+      assert.equal(lines[i], `start ${pid}`)
+      assert.equal(lines[i + 1], `end ${pid}`)
+    }
+    rmSync(log)
+    rmSync(lockFile, { force: true })
   })
 
   test('aucun fichier temporaire ne reste à côté du verrou', () => {
