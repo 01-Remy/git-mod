@@ -21,24 +21,34 @@ import { BRANCH_NAME, CONCURRENCY, PROTECTED, baseOf, firstLine, joinNotes, line
 
 export type Outcome = { rows: Row[]; message: string; cleanup?: Cleanup[] }
 
-const fetchAll = (ctx: Ctx, repos: RepoConf[]) => mapLimit(repos, CONCURRENCY, r => fetchOrigin(ctx, r.path))
+// Récupère depuis le serveur ; rend, par chemin de dépôt, '' ou la raison de l'échec.
+const fetchAll = async (ctx: Ctx, repos: RepoConf[]) => {
+  const results = await mapLimit(repos, CONCURRENCY, async r => [r.path, await fetchOrigin(ctx, r.path)] as const)
+  return new Map(results.map(([path, res]) => [path, res.exitCode === 0 ? '' : firstLine(res.stderr) || `exit ${res.exitCode}`]))
+}
 
 const failedCount = (rows: Row[]) => rows.filter(r => !r.isOk).length
 
 export const showStatus = async (ctx: Ctx, repos: RepoConf[]): Promise<Outcome> => {
   const { t } = ctx
-  await fetchAll(ctx, repos)
-  const rows = await mapLimit(repos, CONCURRENCY, r => statusRow(ctx, r, baseOf(r) ? '' : t.unknownDefault))
+  const down = await fetchAll(ctx, repos)
+  const rows = await mapLimit(repos, CONCURRENCY, r => {
+    const unreachable = down.get(r.path)
+    return statusRow(ctx, r, joinNotes(baseOf(r) ? '' : t.unknownDefault, unreachable ? t.unreachable(unreachable) : ''))
+  })
   const off = failedCount(rows)
   return { rows, message: off ? t.offCount(off) : t.allClean }
 }
 
 export const toDefaults = async (ctx: Ctx, repos: RepoConf[]): Promise<Outcome> => {
   const { t } = ctx
-  await fetchAll(ctx, repos)
+  const down = await fetchAll(ctx, repos)
   const rows = await mapLimit(repos, CONCURRENCY, async repo => {
     const base = baseOf(repo)
     if (!base) return statusRow(ctx, repo, t.unknownDefault)
+    // Sans le serveur, la branche par défaut locale peut dater : on ne touche à rien.
+    const unreachable = down.get(repo.path)
+    if (unreachable) return statusRow(ctx, repo, t.skippedUnreachable(unreachable))
     return statusRow(ctx, repo, await checkoutKeepingLocal(ctx, repo, base, true))
   })
   const failed = failedCount(rows)
@@ -62,12 +72,14 @@ export const pullCurrent = async (ctx: Ctx, repos: RepoConf[]): Promise<Outcome>
 export const switchBranch = async (ctx: Ctx, repos: RepoConf[], branch: string): Promise<Outcome> => {
   const { t } = ctx
   if (!BRANCH_NAME.test(branch)) return { rows: [], message: t.invalidBranch }
-  await fetchAll(ctx, repos)
+  const down = await fetchAll(ctx, repos)
   const rows = (
     await mapLimit(repos, CONCURRENCY, async (repo): Promise<Row | null> => {
       const hasLocal = await hasRef(ctx, repo.path, `refs/heads/${branch}`)
       const hasRemote = await hasRef(ctx, repo.path, `refs/remotes/origin/${branch}`)
       if (!hasLocal && !hasRemote) return null
+      const unreachable = down.get(repo.path)
+      if (unreachable) return statusRow(ctx, repo, t.skippedUnreachable(unreachable))
       return statusRow(ctx, repo, await checkoutKeepingLocal(ctx, repo, branch, hasRemote), branch)
     })
   ).filter((r): r is Row => r !== null)
@@ -79,8 +91,10 @@ export const switchBranch = async (ctx: Ctx, repos: RepoConf[], branch: string):
 export const findMerged = async (ctx: Ctx, repos: RepoConf[]): Promise<Outcome> => {
   const { t } = ctx
   const withBase = repos.filter(r => baseOf(r))
-  await fetchAll(ctx, withBase)
-  const found = await mapLimit(withBase, CONCURRENCY, async (repo): Promise<Cleanup | null> => {
+  const down = await fetchAll(ctx, withBase)
+  // Sans le serveur, « fusionnée » se jugerait sur une branche par défaut qui date : ces dépôts sont laissés de côté.
+  const reachable = withBase.filter(r => !down.get(r.path))
+  const found = await mapLimit(reachable, CONCURRENCY, async (repo): Promise<Cleanup | null> => {
     const base = baseOf(repo)
     const current = await currentBranch(ctx, repo.path)
     const merged = await mergedInto(ctx, repo.path, `origin/${base}`)
@@ -89,7 +103,9 @@ export const findMerged = async (ctx: Ctx, repos: RepoConf[]): Promise<Outcome> 
   })
   const cleanup = found.filter((c): c is Cleanup => c !== null)
   const count = cleanup.reduce((n, c) => n + c.branches.length, 0)
-  return { rows: [], cleanup, message: count ? t.mergedFound(count) : t.mergedNone }
+  const skipped = withBase.length - reachable.length
+  const message = count ? t.mergedFound(count) : t.mergedNone
+  return { rows: [], cleanup, message: skipped ? `${message} (${t.unreachableIgnored(skipped)})` : message }
 }
 
 // `cleanup` est la liste rendue par findMerged et confirmée par l'utilisateur.

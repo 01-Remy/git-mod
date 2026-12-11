@@ -9,7 +9,7 @@ export const CONCURRENCY = 4
 
 export const now = () => new Date().toLocaleString('fr-FR')
 export const stamp = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
-export const firstLine = (text: string) => text.trim().split('\n')[0] ?? ''
+export const firstLine = (text: string) => (text.trim().split(/\r?\n/)[0] ?? '').trim()
 export const lines = (text: string) => text.split('\n').map(l => l.trim()).filter(Boolean)
 export const baseOf = (repo: RepoConf) => repo.manualBranch || repo.detectedBranch
 export const joinNotes = (...notes: string[]) => notes.filter(Boolean).join(' · ')

@@ -15,7 +15,9 @@ const fakeGit = () => {
   const state = { branch: 'ticket', local: ['main', 'ticket'], remote: ['main', '1234-ticket'], repos: [APP] }
   const answer = (argv: readonly string[]) => {
     if (argv[0] === 'find') return ok(state.repos.map(r => `${r}/.git\n`).join(''))
+    // Options « -c clé=valeur » placées avant la commande (ssh des commandes réseau) : sans effet ici.
     const args = argv.slice(3)
+    while (args[0] === '-c') args.splice(0, 2)
     const [cmd, ...rest] = args
     if (cmd === 'branch' && rest[0] === '--show-current') return ok(`${state.branch}\n`)
     if (cmd === 'status') return ok('')

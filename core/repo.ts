@@ -1,13 +1,35 @@
 // Opérations git sur un seul dépôt : état, modifs locales, pull, changement de branche.
 import type { RepoConf, Row } from '../types'
-import type { Ctx } from './env'
+import type { Ctx, RunResult } from './env'
 import { baseOf, firstLine, joinNotes, lines } from './util'
 
 const TIMEOUT = 120_000
+// Commandes qui passent par le serveur (fetch, pull) : délai plus court.
+const NET_TIMEOUT = 60_000
+// ssh sans question ni attente sans fin : un serveur injoignable échoue en 15 s au lieu de bloquer.
+const SSH = 'ssh -o ConnectTimeout=15 -o BatchMode=yes'
 
-export const git = (ctx: Ctx, path: string, ...args: string[]) => ctx.run(['git', '-C', path, ...args], { timeoutMs: TIMEOUT })
+// Ne lève jamais : un délai dépassé devient un résultat en échec. Un seul dépôt bloqué n'arrête donc pas l'action
+// sur tous les autres, et les modifs locales mises de côté sont toujours réappliquées.
+const runSafe = async (ctx: Ctx, argv: readonly string[], timeoutMs: number): Promise<RunResult> => {
+  try {
+    return await ctx.run(argv, { timeoutMs })
+  } catch (err) {
+    return { exitCode: -1, stdout: '', stderr: ctx.t.interrupted(firstLine(err instanceof Error ? err.message : String(err))) }
+  }
+}
 
-export const fetchOrigin = (ctx: Ctx, path: string) => git(ctx, path, 'fetch', '-q', 'origin')
+export const git = (ctx: Ctx, path: string, ...args: string[]) => runSafe(ctx, ['git', '-C', path, ...args], TIMEOUT)
+
+// Commande git réseau. Un sshCommand déjà réglé (dépôt ou utilisateur) est respecté ; GIT_SSH_COMMAND aussi, car
+// git le fait passer avant core.sshCommand.
+export const netGit = async (ctx: Ctx, path: string, timeoutMs: number, ...args: string[]) => {
+  const own = await git(ctx, path, 'config', '--get', 'core.sshCommand')
+  const ssh = own.exitCode === 0 && own.stdout.trim() ? [] : ['-c', `core.sshCommand=${SSH}`]
+  return runSafe(ctx, ['git', '-C', path, ...ssh, ...args], timeoutMs)
+}
+
+export const fetchOrigin = (ctx: Ctx, path: string) => netGit(ctx, path, NET_TIMEOUT, 'fetch', '-q', 'origin')
 
 // ---- état d'un dépôt ----
 
@@ -88,7 +110,7 @@ export const restoreLocal = async (ctx: Ctx, repo: RepoConf, isStashed: boolean)
 
 // Pull en avance rapide ; renvoie '' ou une note lisible, divergence comprise.
 export const pullFastForward = async (ctx: Ctx, path: string) => {
-  const pull = await git(ctx, path, 'pull', '-q', '--ff-only')
+  const pull = await netGit(ctx, path, NET_TIMEOUT, 'pull', '-q', '--ff-only')
   if (pull.exitCode === 0) return ''
   const sync = await aheadBehind(ctx, path)
   if (sync && sync.ahead && sync.behind) return ctx.t.diverged(sync.ahead, sync.behind)
