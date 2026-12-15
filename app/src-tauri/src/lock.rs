@@ -164,6 +164,51 @@ pub fn release(config: &Path) {
     }
 }
 
+// Ce que la fenêtre a en cours, pour ne jamais laisser le verrou pris quand elle se recharge au milieu d'une action
+// (son « finally » ne s'exécute alors jamais, et le verrou porterait le pid de l'app, toujours vivante).
+#[derive(Default, Debug)]
+pub struct Session {
+    held: bool,
+    running: usize,
+    release_when_idle: bool,
+}
+
+impl Session {
+    pub fn acquired(&mut self) {
+        self.held = true;
+        self.release_when_idle = false;
+    }
+
+    pub fn released(&mut self) {
+        self.held = false;
+        self.release_when_idle = false;
+    }
+
+    pub fn command_started(&mut self) {
+        self.running += 1;
+    }
+
+    // Vrai si le verrou doit être libéré maintenant : la page qui le tenait a été rechargée et sa dernière commande
+    // vient de finir.
+    pub fn command_finished(&mut self) -> bool {
+        self.running = self.running.saturating_sub(1);
+        self.held && self.release_when_idle && self.running == 0
+    }
+
+    // La fenêtre (re)charge sa page. Vrai si le verrou doit être libéré tout de suite ; sinon il le sera à la fin de
+    // la dernière commande encore en cours, pour qu'aucune commande de l'ancienne page ne tourne sans verrou.
+    pub fn page_loaded(&mut self) -> bool {
+        if !self.held {
+            return false;
+        }
+        if self.running == 0 {
+            return true;
+        }
+        self.release_when_idle = true;
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +254,36 @@ mod tests {
         let config = dir("vide");
         fs::write(lock_path(&config), "").unwrap();
         assert_eq!(acquire(&config).unwrap(), Acquired::Busy { pid: "?".into() });
+    }
+
+    #[test]
+    fn rechargement_sans_commande_en_cours_libere_tout_de_suite() {
+        let mut session = Session::default();
+        assert!(!session.page_loaded(), "premier chargement, rien de tenu");
+        session.acquired();
+        assert!(session.page_loaded());
+    }
+
+    #[test]
+    fn rechargement_pendant_des_commandes_libere_apres_la_derniere() {
+        let mut session = Session::default();
+        session.acquired();
+        session.command_started();
+        session.command_started();
+        assert!(!session.page_loaded());
+        assert!(!session.command_finished());
+        assert!(session.command_finished());
+    }
+
+    #[test]
+    fn sans_rechargement_la_fin_des_commandes_ne_libere_rien() {
+        let mut session = Session::default();
+        session.acquired();
+        session.command_started();
+        assert!(!session.command_finished());
+        // Verrou rendu normalement par la fenêtre, puis rechargement : rien à libérer.
+        session.released();
+        assert!(!session.page_loaded());
     }
 
     #[test]

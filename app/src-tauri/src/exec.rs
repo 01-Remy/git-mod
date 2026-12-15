@@ -25,6 +25,10 @@ struct Drain {
     handle: thread::JoinHandle<()>,
 }
 
+// Au-delà, la sortie est lue mais plus gardée : un processus resté en vie qui écrirait sans fin n'occupe pas la
+// mémoire. Les sorties du cœur font quelques kilo-octets.
+pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+
 fn drain(mut pipe: impl Read + Send + 'static) -> Drain {
     let buf = Arc::new(Mutex::new(Vec::new()));
     let shared = Arc::clone(&buf);
@@ -34,7 +38,10 @@ fn drain(mut pipe: impl Read + Send + 'static) -> Drain {
             if n == 0 {
                 break;
             }
-            shared.lock().map(|mut b| b.extend_from_slice(&chunk[..n])).ok();
+            if let Ok(mut b) = shared.lock() {
+                let room = MAX_OUTPUT.saturating_sub(b.len());
+                b.extend_from_slice(&chunk[..n.min(room)]);
+            }
         }
     });
     Drain { buf, handle }
@@ -47,6 +54,9 @@ impl Drain {
 }
 
 // Attend la fin de la lecture des deux sorties, au plus jusqu'à l'échéance.
+// Temps laissé à la lecture une fois la commande finie : fixe, et pas borné par le délai de la commande, sinon une
+// commande finie juste avant son délai rendrait des sorties tronquées.
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
 fn wait_drained(drains: &[&Drain], deadline: Instant) {
     while drains.iter().any(|d| !d.handle.is_finished()) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
@@ -68,22 +78,31 @@ pub fn run(argv: &[String], timeout: Duration, env: &HashMap<String, String>) ->
     let out = drain(child.stdout.take().ok_or("sortie indisponible")?);
     let err = drain(child.stderr.take().ok_or("sortie d'erreur indisponible")?);
     let deadline = Instant::now() + timeout;
+    let pgid = child.id() as libc::pid_t;
+    // Arrête la commande et tout son groupe, puis l'attend (pas de processus zombie).
+    let stop = |child: &mut std::process::Child| {
+        // SAFETY : kill(2) avec un pid négatif vise le groupe créé pour cette commande ; il n'a pas encore été
+        // attendu, donc son numéro ne peut pas avoir été réutilisé.
+        unsafe { libc::kill(-pgid, libc::SIGKILL) };
+        let _ = child.wait();
+    };
     let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if Instant::now() >= deadline => {
-                let pgid = child.id() as libc::pid_t;
-                // SAFETY : kill(2) avec un pid négatif vise le groupe que l'on vient de créer pour cette commande.
-                unsafe { libc::kill(-pgid, libc::SIGKILL) };
-                let _ = child.wait();
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                stop(&mut child);
                 return Err(format!("still running after {}ms", timeout.as_millis()));
             }
-            None => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(e) => {
+                stop(&mut child);
+                return Err(format!("attente de {program} impossible : {e}"));
+            }
         }
     };
     // La commande est finie : ses sorties sont lues jusqu'au bout, sauf si un processus resté en vie les garde
-    // ouvertes, auquel cas on prend ce qui est arrivé (au plus 2 s, jamais au-delà du délai).
-    wait_drained(&[&out, &err], deadline.min(Instant::now() + Duration::from_secs(2)));
+    // ouvertes, auquel cas on prend ce qui est arrivé au bout du temps de lecture.
+    wait_drained(&[&out, &err], Instant::now() + DRAIN_GRACE);
     let (stdout, stderr) = (out.text(), err.text());
     // Tuée par un signal : pas de code ; comme Claude Code, on la lit comme un échec (1).
     Ok(RunOut { exit_code: status.code().unwrap_or(1), stdout, stderr })
@@ -127,6 +146,14 @@ mod tests {
         assert_eq!(res.exit_code, 0);
         assert_eq!(res.stdout, "fini\n");
         assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn sortie_plafonnee() {
+        // 20 Mo écrits : seuls MAX_OUTPUT sont gardés, et la commande se termine normalement.
+        let res = run(&argv(&["sh", "-c", "head -c 20971520 /dev/zero"]), Duration::from_secs(20), &HashMap::new()).unwrap();
+        assert_eq!(res.exit_code, 0);
+        assert_eq!(res.stdout.len(), MAX_OUTPUT);
     }
 
     #[test]

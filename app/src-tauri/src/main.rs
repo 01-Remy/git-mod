@@ -8,14 +8,47 @@ mod guard;
 mod lock;
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
+
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, State};
 
 // Délai maximal accepté, comme $.process.run (10 min).
 const MAX_TIMEOUT_MS: u64 = 600_000;
 
+type SessionState = Mutex<lock::Session>;
+
+fn session(app: &AppHandle) -> std::sync::MutexGuard<'_, lock::Session> {
+    let state = app.state::<SessionState>().inner();
+    // Un verrou Rust empoisonné (panique ailleurs) ne doit pas bloquer l'app : on reprend son contenu.
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// Compte une commande en cours ; à sa fin (même en erreur), libère le verrou si la page qui le tenait a été rechargée.
+struct Running(AppHandle);
+
+impl Running {
+    fn start(app: AppHandle) -> Self {
+        session(&app).command_started();
+        Running(app)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut s = session(&self.0);
+        if s.command_finished() {
+            lock::release(&lock::config_path());
+            s.released();
+        }
+    }
+}
+
 #[tauri::command]
-async fn run_command(argv: Vec<String>, timeout_ms: u64, env: HashMap<String, String>) -> Result<exec::RunOut, String> {
+async fn run_command(app: AppHandle, argv: Vec<String>, timeout_ms: u64, env: HashMap<String, String>) -> Result<exec::RunOut, String> {
     guard::check(&argv, &env)?;
+    let _running = Running::start(app);
     let timeout = Duration::from_millis(timeout_ms.clamp(1, MAX_TIMEOUT_MS));
     tauri::async_runtime::spawn_blocking(move || exec::run(&argv, timeout, &env))
         .await
@@ -38,22 +71,40 @@ fn write_config(text: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn lock_acquire() -> Result<lock::Acquired, String> {
-    tauri::async_runtime::spawn_blocking(|| lock::acquire(&lock::config_path()))
+async fn lock_acquire(session: State<'_, SessionState>) -> Result<lock::Acquired, String> {
+    let acquired = tauri::async_runtime::spawn_blocking(|| lock::acquire(&lock::config_path()))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    if acquired == lock::Acquired::Taken {
+        session.lock().unwrap_or_else(|e| e.into_inner()).acquired();
+    }
+    Ok(acquired)
 }
 
 #[tauri::command]
-fn lock_release() {
+fn lock_release(session: State<'_, SessionState>) {
     lock::release(&lock::config_path());
+    session.lock().unwrap_or_else(|e| e.into_inner()).released();
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(SessionState::default())
+        // Page rechargée (F5, rechargement à chaud) au milieu d'une action : son « finally » ne rendra jamais le
+        // verrou ; on le rend ici, dès que ses commandes encore en cours sont finies.
+        .on_page_load(|webview, payload| {
+            if payload.event() != PageLoadEvent::Started {
+                return;
+            }
+            let mut s = session(webview.app_handle());
+            if s.page_loaded() {
+                lock::release(&lock::config_path());
+                s.released();
+            }
+        })
         .invoke_handler(tauri::generate_handler![run_command, config_path, read_config, write_config, lock_acquire, lock_release])
-        // Fermer la fenêtre pendant une action ne doit pas laisser le verrou : il porte notre pid, que la commande
-        // en ligne verrait mort ensuite, mais autant le retirer tout de suite.
+        // Fermer l'app pendant une action ne doit pas laisser le verrou. (Après un arrêt brutal, il porte un pid mort,
+        // que l'app comme la commande en ligne reprennent d'elles-mêmes.)
         .build(tauri::generate_context!())
         .expect("impossible de lancer git-mod")
         .run(|_, event| {
