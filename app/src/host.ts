@@ -37,12 +37,14 @@ export const saveConfig = (config: AppConfig) => invoke<void>('write_config', { 
 
 // ---- verrou partagé avec la commande en ligne ----
 
-type Acquired = 'taken' | { busy: { pid: string } }
+// `own` : verrou tenu par l'app elle-même (commandes d'une page rechargée qui finissent).
+type Acquired = 'taken' | { busy: { pid: string; own: boolean } }
+export type Busy = { busyPid: string; isOwn: boolean }
 
-// Lance `work` sous le verrou, ou rend le pid de l'action déjà en cours (app ou commande en ligne).
-export const withLock = async <T>(work: () => Promise<T>): Promise<{ value: T } | { busyPid: string }> => {
+// Lance `work` sous le verrou, ou rend qui tient déjà le verrou (app ou commande en ligne).
+export const withLock = async <T>(work: () => Promise<T>): Promise<{ value: T } | Busy> => {
   const lock = await invoke<Acquired>('lock_acquire')
-  if (lock !== 'taken') return { busyPid: lock.busy.pid }
+  if (lock !== 'taken') return { busyPid: lock.busy.pid, isOwn: lock.busy.own }
   try {
     return { value: await work() }
   } finally {

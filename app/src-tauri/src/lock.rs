@@ -121,7 +121,13 @@ fn take_reclaim(guard: &Path) -> Result<bool, String> {
 #[serde(rename_all = "camelCase")]
 pub enum Acquired {
     Taken,
-    Busy { pid: String },
+    // `own` : le verrou est tenu par l'app elle-même (commandes d'une page rechargée qui finissent).
+    Busy { pid: String, own: bool },
+}
+
+fn busy(pid: String) -> Acquired {
+    let own = pid == std::process::id().to_string();
+    Acquired::Busy { pid, own }
 }
 
 // Pose le verrou, ou rend le pid de l'action déjà en cours. Même raisonnement de sûreté que cli/config.ts : seul le
@@ -137,7 +143,7 @@ pub fn acquire(config: &Path) -> Result<Acquired, String> {
         }
         let Some(holder) = read_or_none(&path)? else { continue };
         if !is_stale(&holder, &path) {
-            return Ok(Acquired::Busy { pid: if holder.is_empty() { "?".into() } else { holder } });
+            return Ok(busy(if holder.is_empty() { "?".into() } else { holder }));
         }
         if !take_reclaim(&guard)? {
             thread::sleep(Duration::from_millis(20));
@@ -153,7 +159,7 @@ pub fn acquire(config: &Path) -> Result<Acquired, String> {
         current?;
     }
     let pid = read_or_none(&path)?.filter(|p| !p.is_empty()).unwrap_or_else(|| "?".into());
-    Ok(Acquired::Busy { pid })
+    Ok(busy(pid))
 }
 
 // Ne retire que son propre verrou, jamais celui qu'un autre processus aurait posé entre-temps.
@@ -171,12 +177,24 @@ pub struct Session {
     held: bool,
     running: usize,
     release_when_idle: bool,
+    // Numéro de la page chargée : change à chaque (re)chargement.
+    page: u64,
 }
 
 impl Session {
-    pub fn acquired(&mut self) {
+    pub fn page(&self) -> u64 {
+        self.page
+    }
+
+    // Verrou posé pour la page `page`. Faux si la fenêtre s'est rechargée entre-temps : la page qui l'a demandé
+    // n'existe plus et ne le rendra jamais, l'appelant doit le rendre tout de suite.
+    pub fn acquired(&mut self, page: u64) -> bool {
+        if page != self.page {
+            return false;
+        }
         self.held = true;
         self.release_when_idle = false;
+        true
     }
 
     pub fn released(&mut self) {
@@ -198,6 +216,7 @@ impl Session {
     // La fenêtre (re)charge sa page. Vrai si le verrou doit être libéré tout de suite ; sinon il le sera à la fin de
     // la dernière commande encore en cours, pour qu'aucune commande de l'ancienne page ne tourne sans verrou.
     pub fn page_loaded(&mut self) -> bool {
+        self.page += 1;
         if !self.held {
             return false;
         }
@@ -234,7 +253,7 @@ mod tests {
         let config = dir("vivant");
         // pid 1 existe toujours (EPERM pour un utilisateur ordinaire : compté vivant).
         fs::write(lock_path(&config), "1").unwrap();
-        assert_eq!(acquire(&config).unwrap(), Acquired::Busy { pid: "1".into() });
+        assert_eq!(acquire(&config).unwrap(), Acquired::Busy { pid: "1".into(), own: false });
         // Ce n'est pas le nôtre : release n'y touche pas.
         release(&config);
         assert!(lock_path(&config).exists());
@@ -253,21 +272,23 @@ mod tests {
     fn verrou_vide_recent_respecte() {
         let config = dir("vide");
         fs::write(lock_path(&config), "").unwrap();
-        assert_eq!(acquire(&config).unwrap(), Acquired::Busy { pid: "?".into() });
+        assert_eq!(acquire(&config).unwrap(), Acquired::Busy { pid: "?".into(), own: false });
     }
 
     #[test]
     fn rechargement_sans_commande_en_cours_libere_tout_de_suite() {
         let mut session = Session::default();
         assert!(!session.page_loaded(), "premier chargement, rien de tenu");
-        session.acquired();
+        let page = session.page();
+        assert!(session.acquired(page));
         assert!(session.page_loaded());
     }
 
     #[test]
     fn rechargement_pendant_des_commandes_libere_apres_la_derniere() {
         let mut session = Session::default();
-        session.acquired();
+        let page = session.page();
+        assert!(session.acquired(page));
         session.command_started();
         session.command_started();
         assert!(!session.page_loaded());
@@ -278,12 +299,31 @@ mod tests {
     #[test]
     fn sans_rechargement_la_fin_des_commandes_ne_libere_rien() {
         let mut session = Session::default();
-        session.acquired();
+        let page = session.page();
+        assert!(session.acquired(page));
         session.command_started();
         assert!(!session.command_finished());
         // Verrou rendu normalement par la fenêtre, puis rechargement : rien à libérer.
         session.released();
         assert!(!session.page_loaded());
+    }
+
+    #[test]
+    fn verrou_pose_pour_une_page_disparue_est_refuse() {
+        let mut session = Session::default();
+        let page = session.page();
+        // Rechargement pendant que le verrou se pose.
+        assert!(!session.page_loaded());
+        assert!(!session.acquired(page));
+        // Rien n'est noté tenu : un rechargement suivant n'a rien à libérer.
+        assert!(!session.page_loaded());
+    }
+
+    #[test]
+    fn verrou_tenu_par_l_app_elle_meme() {
+        let config = dir("propre");
+        fs::write(lock_path(&config), std::process::id().to_string()).unwrap();
+        assert_eq!(acquire(&config).unwrap(), Acquired::Busy { pid: std::process::id().to_string(), own: true });
     }
 
     #[test]

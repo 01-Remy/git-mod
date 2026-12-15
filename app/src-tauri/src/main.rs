@@ -19,13 +19,13 @@ const MAX_TIMEOUT_MS: u64 = 600_000;
 
 type SessionState = Mutex<lock::Session>;
 
+// Un verrou Rust empoisonné (panique ailleurs) ne doit pas bloquer l'app : on reprend son contenu.
 fn session(app: &AppHandle) -> std::sync::MutexGuard<'_, lock::Session> {
-    let state = app.state::<SessionState>().inner();
-    // Un verrou Rust empoisonné (panique ailleurs) ne doit pas bloquer l'app : on reprend son contenu.
-    state.lock().unwrap_or_else(|e| e.into_inner())
+    lock_session(app.state::<SessionState>().inner())
 }
 
 // Compte une commande en cours ; à sa fin (même en erreur), libère le verrou si la page qui le tenait a été rechargée.
+// Le Mutex n'est tenu que le temps de lire et retirer un petit fichier.
 struct Running(AppHandle);
 
 impl Running {
@@ -70,13 +70,20 @@ fn write_config(text: String) -> Result<(), String> {
     lock::write_config(&lock::config_path(), &text)
 }
 
+fn lock_session(state: &SessionState) -> std::sync::MutexGuard<'_, lock::Session> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[tauri::command]
 async fn lock_acquire(session: State<'_, SessionState>) -> Result<lock::Acquired, String> {
+    let page = lock_session(&session).page();
     let acquired = tauri::async_runtime::spawn_blocking(|| lock::acquire(&lock::config_path()))
         .await
         .map_err(|e| e.to_string())??;
-    if acquired == lock::Acquired::Taken {
-        session.lock().unwrap_or_else(|e| e.into_inner()).acquired();
+    if acquired == lock::Acquired::Taken && !lock_session(&session).acquired(page) {
+        // La page qui l'a demandé a été rechargée pendant la pose : elle ne le rendrait jamais.
+        lock::release(&lock::config_path());
+        return Err("fenêtre rechargée pendant la pose du verrou".into());
     }
     Ok(acquired)
 }
@@ -84,7 +91,7 @@ async fn lock_acquire(session: State<'_, SessionState>) -> Result<lock::Acquired
 #[tauri::command]
 fn lock_release(session: State<'_, SessionState>) {
     lock::release(&lock::config_path());
-    session.lock().unwrap_or_else(|e| e.into_inner()).released();
+    lock_session(&session).released();
 }
 
 fn main() {

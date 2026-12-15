@@ -13,6 +13,7 @@ import { BRANCH_NAME } from '../../core/util'
 import type { Cleanup, Row } from '../../types'
 import { AlignDialog, MergedDialog } from './dialogs'
 import { exists, loadOrEmpty, run, withLock } from './host'
+import type { Busy } from './host'
 
 type Loaded = { config: AppConfig } | { error: string } | null
 // Résultat affiché : l'action, sur quelle racine (null = toutes), quand, et ce que le cœur a rendu.
@@ -21,8 +22,10 @@ type Pending = { kind: 'merged'; cleanup: Cleanup[] } | { kind: 'align'; rows: R
 
 const time = () => new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
-const busyText = (pid: string) =>
-  `Une autre action git-mod est en cours (processus ${pid}, l'app ou la commande en ligne) : rien n'a été lancé. Réessaie quand elle sera finie.`
+const busyText = ({ busyPid, isOwn }: Busy) =>
+  isOwn
+    ? "L'action interrompue par le rechargement de la fenêtre finit ses dernières commandes : rien n'a été lancé. Réessaie dans quelques secondes."
+    : `Une autre action git-mod est en cours (processus ${busyPid}, l'app ou la commande en ligne) : rien n'a été lancé. Réessaie quand elle sera finie.`
 
 export const App = () => {
   const [loaded, setLoaded] = useState<Loaded>(null)
@@ -66,7 +69,7 @@ export const App = () => {
       if (isLocked) {
         const locked = await withLock(work)
         if ('busyPid' in locked) {
-          setResult({ label, scope: root, at: time(), outcome: { rows: [], message: busyText(locked.busyPid) } })
+          setResult({ label, scope: root, at: time(), outcome: { rows: [], message: busyText(locked) } })
           return
         }
         outcome = locked.value

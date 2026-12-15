@@ -53,10 +53,11 @@ impl Drain {
     }
 }
 
-// Attend la fin de la lecture des deux sorties, au plus jusqu'à l'échéance.
 // Temps laissé à la lecture une fois la commande finie : fixe, et pas borné par le délai de la commande, sinon une
 // commande finie juste avant son délai rendrait des sorties tronquées.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+// Attend la fin de la lecture des deux sorties, au plus jusqu'à l'échéance.
 fn wait_drained(drains: &[&Drain], deadline: Instant) {
     while drains.iter().any(|d| !d.handle.is_finished()) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
