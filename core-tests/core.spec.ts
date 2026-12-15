@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 
 import type { RepoConf } from '../types'
 import * as actions from '../core/actions'
-import { NOT_RUN, TIMED_OUT, isNetworkFailure } from '../core/repo'
+import { NOT_RUN, SSH, TIMED_OUT, isNetworkFailure } from '../core/repo'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
 import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
@@ -450,5 +450,12 @@ describe('config à plusieurs racines', () => {
     assert.equal(trackedRepos(conf).find(r => r.path === '/var/www/wp/t')?.keepsLocal, false)
     assert.deepEqual(trackedRepos(conf, '/dev/').map(r => r.path), ['/dev/x'])
     assert.deepEqual(trackedRepos(conf, '/nulle-part'), [])
+  })
+})
+
+describe('app', () => {
+  test('la commande ssh du cœur est celle que l\'app accepte', () => {
+    const guard = readFileSync(new URL('../app/src-tauri/src/guard.rs', import.meta.url), 'utf8')
+    assert.ok(guard.includes(`pub const SSH: &str = "${SSH}";`), 'SSH différent dans core/repo.ts et app/src-tauri/src/guard.rs')
   })
 })

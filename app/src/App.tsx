@@ -12,7 +12,7 @@ import type { AppConfig } from '../../core/roots'
 import { BRANCH_NAME } from '../../core/util'
 import type { Cleanup, Row } from '../../types'
 import { AlignDialog, MergedDialog } from './dialogs'
-import { exists, loadOrEmpty, run } from './host'
+import { exists, loadOrEmpty, run, withLock } from './host'
 
 type Loaded = { config: AppConfig } | { error: string } | null
 // Résultat affiché : l'action, sur quelle racine (null = toutes), quand, et ce que le cœur a rendu.
@@ -21,6 +21,8 @@ type Pending = { kind: 'merged'; cleanup: Cleanup[] } | { kind: 'align'; rows: R
 
 const time = () => new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const busyText = (pid: string) =>
+  `Une autre action git-mod est en cours (processus ${pid}, l'app ou la commande en ligne) : rien n'a été lancé. Réessaie quand elle sera finie.`
 
 export const App = () => {
   const [loaded, setLoaded] = useState<Loaded>(null)
@@ -53,13 +55,24 @@ export const App = () => {
       .filter(r => path.startsWith(`${r.path.replace(/\/$/, '')}/`))
       .reduce((best, r) => (r.path.length > best.length ? r.path : best), '')
 
-  // Lance une action : une seule à la fois, et toute erreur imprévue devient un résultat lisible.
-  const perform = async (label: string, work: () => Promise<Outcome>, after?: (outcome: Outcome) => void) => {
+  // Lance une action : une seule à la fois, y compris avec la commande en ligne (verrou partagé, sauf pour « État »
+  // qui ne change rien, comme dans la commande en ligne). Toute erreur imprévue devient un résultat lisible.
+  const perform = async (label: string, work: () => Promise<Outcome>, after?: (outcome: Outcome) => void, isLocked = true) => {
     if (busy) return
     setBusy(label)
     setOnlyToCheck(false)
     try {
-      const outcome = await work()
+      let outcome: Outcome
+      if (isLocked) {
+        const locked = await withLock(work)
+        if ('busyPid' in locked) {
+          setResult({ label, scope: root, at: time(), outcome: { rows: [], message: busyText(locked.busyPid) } })
+          return
+        }
+        outcome = locked.value
+      } else {
+        outcome = await work()
+      }
       setResult({ label, scope: root, at: time(), outcome })
       after?.(outcome)
     } catch (err) {
@@ -150,7 +163,7 @@ export const App = () => {
 
         <div className="toolbar" role="toolbar" aria-label="Actions">
           {button(t.defaultsLabel, () => void perform(t.defaultsLabel, () => actions.toDefaults(ctx, repos)), 'primary')}
-          {button(t.statusLabel, () => void perform(t.statusLabel, () => actions.showStatus(ctx, repos)))}
+          {button(t.statusLabel, () => void perform(t.statusLabel, () => actions.showStatus(ctx, repos), undefined, false))}
           {button(t.pullLabel, () => void perform(t.pullLabel, () => actions.pullCurrent(ctx, repos)))}
           {button(t.mergedAction, () => void findMerged())}
           <form className="switch" onSubmit={switchBranch}>
