@@ -11,12 +11,16 @@ Commandes :
   switch <branche>       bascule les dépôts qui ont cette branche
   merged [--delete]      liste les branches fusionnées ; --delete les supprime après confirmation
   align                  aligne les dépôts divergents sur le serveur, après confirmation
-  scan [dossier]         cherche les dépôts du dossier (par défaut celui de la config)
-  repos                  liste les dépôts et leurs réglages
+  scan [dossier]         ajoute la racine ou la rescanne ; sans dossier, rescanne toutes les racines
+  roots                  liste les racines
+  roots add <dossier>    ajoute une racine et la scanne
+  roots remove <dossier> retire une racine de la config (rien n'est supprimé sur le disque)
+  repos                  liste les dépôts et leurs réglages, par racine
   import [fichier]       reprend la config du mod Claude Code
   config                 affiche le chemin du fichier de config
 
 Options :
+  -r, --root <dossier>   n'agit que sur cette racine (par défaut : toutes)
   -y, --yes              confirme sans demander (merged --delete, align)
   -h, --help             affiche cette aide
 
@@ -38,6 +42,13 @@ Les réglages par dépôt (inclus, modifs gardées, branche manuelle) se changen
   isYes: (answer: string) => /^(o|oui|y|yes)$/i.test(answer.trim()),
   needsTty: 'Confirmation impossible sans terminal : ajoute --yes.',
   nothingDiverged: 'Aucun dépôt divergent',
+  noRoots: 'Aucune racine : ajoutes-en une avec « git-mod roots add <dossier> ».',
+  unknownRoot: (path: string) => `Racine inconnue : ${path}. Voir « git-mod roots ».`,
+  missingRoot: 'Indique la racine : git-mod roots remove <dossier>',
+  missingRootValue: 'Indique la racine après --root (ou -r) : --root <dossier>',
+  rootRemoved: (path: string) => `Racine retirée : ${path} (rien n'a été supprimé sur le disque)`,
+  rootLine: (tracked: number, total: number, scannedAt: string) =>
+    `${tracked} suivi(s) sur ${total} dépôt(s)${scannedAt ? ` · scan le ${scannedAt}` : ' · jamais scannée'}`,
   repoLine: (inc: boolean, keep: boolean) => `${inc ? 'inclus' : 'exclu'}${keep ? ', modifs gardées' : ''}`,
   branchLine: (branch: string, source: string) => `branche ${branch || '?'} (${source})`,
 }
@@ -52,12 +63,16 @@ Commands:
   switch <branch>        switch the repositories that have this branch
   merged [--delete]      list merged branches; --delete removes them after confirmation
   align                  align diverged repositories with the server, after confirmation
-  scan [folder]          find the repositories in the folder (default: the configured one)
-  repos                  list repositories and their settings
+  scan [folder]          add the root or rescan it; without a folder, rescan every root
+  roots                  list the roots
+  roots add <folder>     add a root and scan it
+  roots remove <folder>  remove a root from the config (nothing is deleted on disk)
+  repos                  list repositories and their settings, by root
   import [file]          take over the Claude Code mod's config
   config                 print the config file path
 
 Options:
+  -r, --root <folder>    act on this root only (default: all of them)
   -y, --yes              confirm without asking (merged --delete, align)
   -h, --help             show this help
 
@@ -79,6 +94,13 @@ Per-repository settings (included, local changes kept, manual branch) are edited
   isYes: (answer: string) => /^(y|yes)$/i.test(answer.trim()),
   needsTty: 'Cannot confirm without a terminal: add --yes.',
   nothingDiverged: 'No diverged repository',
+  noRoots: 'No root: add one with "git-mod roots add <folder>".',
+  unknownRoot: (path: string) => `Unknown root: ${path}. See "git-mod roots".`,
+  missingRoot: 'Give the root: git-mod roots remove <folder>',
+  missingRootValue: 'Give the root after --root (or -r): --root <folder>',
+  rootRemoved: (path: string) => `Root removed: ${path} (nothing was deleted on disk)`,
+  rootLine: (tracked: number, total: number, scannedAt: string) =>
+    `${tracked} tracked out of ${total} repository(ies)${scannedAt ? ` · scanned ${scannedAt}` : ' · never scanned'}`,
   repoLine: (inc: boolean, keep: boolean) => `${inc ? 'included' : 'excluded'}${keep ? ', local changes kept' : ''}`,
   branchLine: (branch: string, source: string) => `branch ${branch || '?'} (${source})`,
 }

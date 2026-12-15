@@ -3,14 +3,16 @@ import { execFile } from 'node:child_process'
 import { copyFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 
-import type { Config, RepoConf, Row } from '../types'
+import type { RepoConf, Row } from '../types'
 import * as actions from '../core/actions'
 import type { Outcome } from '../core/actions'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
-import { keepSettings, scanRepos } from '../core/scan'
+import { EMPTY_CONFIG, findRoot, removeRoot, trackedRepos, withScan } from '../core/roots'
+import type { AppConfig } from '../core/roots'
+import { scanRepos } from '../core/scan'
 import { baseOf, now } from '../core/util'
-import { DEFAULT_CONFIG, acquireLock, claudeStoreFile, configPath, loadConfig, readClaudeStore, saveConfig } from './config'
+import { acquireLock, claudeStoreFile, configPath, loadConfig, readClaudeStore, saveConfig } from './config'
 import { cliTexts } from './texts'
 
 // Codes de sortie : 0 tout va bien, 1 au moins un dépôt à vérifier ou action refusée, 2 erreur d'usage ou de config.
@@ -64,10 +66,28 @@ const report = (label: string, out: Outcome) => {
 
 // ---- entrée ----
 
-const parseArgs = (argv: string[]) => {
+const parseArgs = (input: string[]) => {
+  // --root <dossier>, --root=<dossier> ou -r <dossier> : limite l'action à une racine.
+  // Sans valeur, l'option est une erreur : l'ignorer élargirait l'action à toutes les racines.
+  const argv = [...input]
+  let root: string | undefined
+  let isRootMissing = false
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] ?? ''
+    if (a.startsWith('--root=')) {
+      root = a.slice('--root='.length)
+      argv.splice(i--, 1)
+    } else if (a === '--root' || a === '-r') {
+      root = argv[i + 1]
+      argv.splice(i--, 2)
+    } else continue
+    if (!root || root.startsWith('-')) isRootMissing = true
+  }
   const flags = new Set(argv.filter(a => a.startsWith('-')))
   const words = argv.filter(a => !a.startsWith('-'))
   return {
+    root,
+    isRootMissing,
     command: words[0] ?? 'status',
     rest: words.slice(1),
     isYes: flags.has('-y') || flags.has('--yes'),
@@ -90,7 +110,7 @@ const ask = async (question: string) => {
 const main = async (argv: string[]): Promise<number> => {
   const args = parseArgs(argv)
   const file = configPath()
-  let stored: Config | null = null
+  let stored: AppConfig | null = null
   // Config illisible : seuls scan et import, qui la reconstruisent, peuvent passer outre, et seulement avec --yes,
   // pour ne pas écraser sans le vouloir un fichier édité à la main qui n'aurait qu'une faute de frappe.
   let broken = ''
@@ -106,7 +126,7 @@ const main = async (argv: string[]): Promise<number> => {
       return USAGE
     }
   }
-  const conf = stored ?? DEFAULT_CONFIG
+  const conf = stored ?? EMPTY_CONFIG
   const c = cliTexts(conf.lang)
   const ctx: Ctx = { run, exists: async path => existsSync(path), t: texts(conf.lang) }
   const { t } = ctx
@@ -114,6 +134,10 @@ const main = async (argv: string[]): Promise<number> => {
   if (args.isHelp) {
     console.log(c.usage)
     return OK
+  }
+  if (args.isRootMissing) {
+    console.error(c.missingRootValue)
+    return USAGE
   }
 
   // Confirmation d'une action qui supprime ou réécrit : --yes, sinon une question au terminal.
@@ -167,23 +191,38 @@ const main = async (argv: string[]): Promise<number> => {
       const imported = readClaudeStore(from)
       backupBroken()
       saveConfig(file, imported)
-      console.log(c.imported(imported.repos.length, from, file))
+      console.log(c.imported(imported.roots.reduce((n, r) => n + r.repos.length, 0), from, file))
       return OK
     })
   }
 
-  if (args.command === 'scan') {
+  // scan <dossier> (ou roots add <dossier>) : ajoute la racine ou la rescanne. scan seul : rescanne toutes les racines.
+  const isAdd = args.command === 'roots' && args.rest[0] === 'add'
+  if (args.command === 'scan' || isAdd) {
+    const target = isAdd ? args.rest[1] : (args.rest[0] ?? args.root)
+    const targets = target ? [target] : conf.roots.map(r => r.path)
+    if (!targets.length) {
+      console.error(c.noRoots)
+      return USAGE
+    }
     return locked(async () => {
-      const out = await scanRepos(ctx, args.rest[0] ?? conf.root, conf.repos)
-      console.log(out.message)
-      if (!out.found) return TO_CHECK
-      const { root, repos } = out.found
-      // Réglages relus au moment d'enregistrer : une modif du fichier pendant le scan est gardée.
-      // Config illisible remplacée avec --yes : on repart des valeurs par défaut.
-      const current = (broken ? null : loadConfig(file)) ?? conf
-      backupBroken()
-      saveConfig(file, { ...current, root, repos: keepSettings(repos, current.repos), scannedAt: now() })
-      return OK
+      let code = OK
+      for (const root of targets) {
+        const known = findRoot(conf, root)?.repos ?? []
+        const out = await scanRepos(ctx, root, known)
+        console.log(targets.length > 1 ? `${root} : ${out.message}` : out.message)
+        if (!out.found) {
+          code = TO_CHECK
+          continue
+        }
+        // Réglages relus au moment d'enregistrer : une modif du fichier pendant le scan est gardée.
+        // Config illisible remplacée avec --yes : on repart d'une config vide.
+        const current = (broken ? null : loadConfig(file)) ?? conf
+        backupBroken()
+        broken = ''
+        saveConfig(file, withScan(current, out.found.root, out.found.repos, now()))
+      }
+      return code
     })
   }
 
@@ -192,17 +231,57 @@ const main = async (argv: string[]): Promise<number> => {
     return USAGE
   }
 
-  if (args.command === 'repos') {
-    const width = Math.max(0, ...conf.repos.map(r => r.name.length))
-    for (const r of conf.repos) {
-      const source = r.manualBranch ? t.srcManual : r.detectSource === 'server' ? t.srcServer : r.detectSource === 'local' ? t.srcLocal : t.srcUnknown
-      const line = `${r.name.padEnd(width)}  ${c.branchLine(baseOf(r), source)}  ${dim(c.repoLine(r.isIncluded, r.keepsLocal))}`
-      console.log(r.isIncluded ? line : dim(line))
+  if (args.root !== undefined && !findRoot(conf, args.root)) {
+    console.error(c.unknownRoot(args.root))
+    return USAGE
+  }
+  const selected = args.root === undefined ? null : findRoot(conf, args.root)
+  const shownRoots = selected ? [selected] : conf.roots
+
+  if (args.command === 'roots') {
+    if (args.rest[0] === 'remove') {
+      const target = args.rest[1]
+      if (!target) {
+        console.error(c.missingRoot)
+        return USAGE
+      }
+      if (!findRoot(conf, target)) {
+        console.error(c.unknownRoot(target))
+        return USAGE
+      }
+      return locked(async () => {
+        const current = loadConfig(file) ?? conf
+        saveConfig(file, removeRoot(current, target))
+        console.log(c.rootRemoved(findRoot(current, target)?.path ?? target))
+        return OK
+      })
+    }
+    if (args.rest[0]) {
+      console.error(c.unknownCommand(`roots ${args.rest[0]}`))
+      return USAGE
+    }
+    if (!conf.roots.length) console.log(c.noRoots)
+    for (const r of conf.roots) {
+      const tracked = r.repos.filter(x => x.isIncluded).length
+      console.log(`${r.path}  ${dim(c.rootLine(tracked, r.repos.length, r.scannedAt))}`)
     }
     return OK
   }
 
-  const repos: RepoConf[] = conf.repos.filter(r => r.isIncluded)
+  if (args.command === 'repos') {
+    for (const root of shownRoots) {
+      console.log(bold(root.path))
+      const width = Math.max(0, ...root.repos.map(r => r.name.length))
+      for (const r of root.repos) {
+        const source = r.manualBranch ? t.srcManual : r.detectSource === 'server' ? t.srcServer : r.detectSource === 'local' ? t.srcLocal : t.srcUnknown
+        const line = `  ${r.name.padEnd(width)}  ${c.branchLine(baseOf(r), source)}  ${dim(c.repoLine(r.isIncluded, r.keepsLocal))}`
+        console.log(r.isIncluded ? line : dim(line))
+      }
+    }
+    return OK
+  }
+
+  const repos: RepoConf[] = trackedRepos(conf, args.root)
   if (!repos.length) {
     console.error(c.noRepos)
     return USAGE

@@ -13,6 +13,7 @@ import { NOT_RUN, TIMED_OUT, isNetworkFailure } from '../core/repo'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
 import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
+import { addRoot, parseAppConfig, removeRoot, trackedRepos, updateRepo, withScan } from '../core/roots'
 
 const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-core-'))
 
@@ -396,5 +397,58 @@ describe('scan et réglages', () => {
     assert.equal(withManualBranch(c.repo, 'main')?.manualBranch, '')
     assert.equal(withManualBranch(c.repo, '')?.manualBranch, '')
     assert.equal(withManualBranch(c.repo, 'a..b'), null)
+  })
+})
+
+describe('config à plusieurs racines', () => {
+  const repo = (path: string, over: Partial<RepoConf> = {}): RepoConf => ({
+    path, name: path.split('/').at(-1) ?? path, isIncluded: true, keepsLocal: false, detectedBranch: 'main', detectSource: 'server', manualBranch: '', ...over,
+  })
+
+  test('une ancienne config à une racine devient une config à une racine', () => {
+    const conf = parseAppConfig({ root: '/var/www/', lang: 'en', repos: [repo('/var/www/a')], scannedAt: 'hier' })
+    assert.deepEqual(conf, { version: 2, lang: 'en', roots: [{ path: '/var/www', scannedAt: 'hier', repos: [repo('/var/www/a')] }] })
+    // Sans dépôt, la racine notée reste (à rescanner) ; sans racine ni dépôt, rien.
+    assert.deepEqual(parseAppConfig({ root: '/var/www', repos: [] }).roots, [{ path: '/var/www', scannedAt: '', repos: [] }])
+    assert.deepEqual(parseAppConfig({ repos: [] }).roots, [])
+    // Ni roots ni repos : pas une config git-mod. Version plus récente : refusée plutôt que dégradée.
+    assert.throws(() => parseAppConfig({ autre: 1 }))
+    assert.throws(() => parseAppConfig({ version: 3, roots: [] }))
+  })
+
+  test('racines relatives ou en double écartées, dépôts mal formés ignorés', () => {
+    const conf = parseAppConfig({ roots: [{ path: '/a/', repos: [repo('/a/x'), { path: 1 }] }, { path: '/a' }, { path: 'rel' }] })
+    assert.equal(conf.roots.length, 1)
+    assert.equal(conf.roots[0]?.repos.length, 1)
+  })
+
+  test('ajout, scan qui garde les réglages, retrait', () => {
+    let conf = addRoot(parseAppConfig({ roots: [] }), '/dev/')
+    assert.deepEqual(conf.roots.map(r => r.path), ['/dev'])
+    assert.equal(addRoot(conf, '/dev'), conf)
+    conf = withScan(conf, '/dev', [repo('/dev/x')], 't1')
+    conf = updateRepo(conf, '/dev/x', r => ({ ...r, isIncluded: false, keepsLocal: true }))
+    conf = withScan(conf, '/dev', [repo('/dev/x'), repo('/dev/y')], 't2')
+    const root = conf.roots[0]
+    assert.equal(root?.scannedAt, 't2')
+    assert.deepEqual(root?.repos.map(r => [r.path, r.isIncluded, r.keepsLocal]), [['/dev/x', false, true], ['/dev/y', true, false]])
+    // withScan ajoute une racine inconnue.
+    assert.equal(withScan(conf, '/autre', [], 't3').roots.length, 2)
+    assert.deepEqual(removeRoot(conf, '/dev/').roots, [])
+  })
+
+  test('dépôts suivis : par racine ou tous, sans doublon entre racines imbriquées', () => {
+    const conf = parseAppConfig({
+      roots: [
+        { path: '/var/www', repos: [repo('/var/www/a'), repo('/var/www/wp/t'), repo('/var/www/off', { isIncluded: false })] },
+        { path: '/var/www/wp', repos: [repo('/var/www/wp/t', { keepsLocal: true })] },
+        { path: '/dev', repos: [repo('/dev/x')] },
+      ],
+    })
+    assert.deepEqual(trackedRepos(conf).map(r => r.path), ['/var/www/a', '/var/www/wp/t', '/dev/x'])
+    // Les réglages de la première racine l'emportent.
+    assert.equal(trackedRepos(conf).find(r => r.path === '/var/www/wp/t')?.keepsLocal, false)
+    assert.deepEqual(trackedRepos(conf, '/dev/').map(r => r.path), ['/dev/x'])
+    assert.deepEqual(trackedRepos(conf, '/nulle-part'), [])
   })
 })
