@@ -28,3 +28,38 @@ th { background: #f7f8fa; text-align: left; color: #4a525c; font-weight: 600; pa
 td { padding: 9px 12px; border-top: 1px solid #e9ecef; }
 td.ok { color: #0b5d63; font-weight: 700; }
 td.ko { color: #b54708; font-weight: 700; }
+
+/* Actions */
+.switch { display: flex; gap: 6px; flex: 1 1 280px; min-width: 240px; }
+.switch input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; border: 1px solid #c3c9d0; border-radius: 7px; font-size: 13px; }
+.switch input[aria-invalid="true"] { border-color: #b54708; }
+.switch button { height: 36px; padding: 0 12px; border-radius: 7px; border: 1px solid #c3c9d0; background: #fff; font-weight: 500; }
+.switch button:disabled { opacity: .55; cursor: default; }
+.error { color: #9a3a06; margin: -8px 0 0; }
+.small { font-size: 12px; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.banner.warn { background: #fdf3ea; border-color: #f0c9a6; }
+.banner .grow { flex: 1; }
+.pills { display: flex; gap: 4px; }
+.pills button { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid #c3c9d0; background: #fff; font-size: 13px; }
+.pills button[aria-pressed="true"] { border-color: #15181d; background: #15181d; color: #fff; font-weight: 600; }
+.pills button:disabled { opacity: .5; cursor: default; }
+button.danger { height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid #b54708; background: #b54708; color: #fff; font-weight: 600; }
+button.danger:disabled { opacity: .5; cursor: default; }
+.foot { margin: auto 0 0; }
+
+/* Confirmations */
+dialog { border: 0; border-radius: 10px; padding: 22px; width: min(520px, 92vw); max-height: 85vh; overflow: auto; box-sizing: border-box; color: #15181d; }
+dialog::backdrop { background: rgb(21 24 29 / .45); }
+dialog h2 { margin: 0 0 10px; font-size: 17px; }
+dialog p { margin: 0 0 12px; font-size: 13px; }
+dialog .warn { padding: 10px 12px; background: #fdf3ea; border-radius: 7px; color: #5a3a1e; }
+.groups { display: flex; flex-direction: column; gap: 10px; }
+fieldset { border: 1px solid #e1e5e9; border-radius: 8px; padding: 8px 12px 10px; margin: 0; }
+legend { padding: 0 4px; font-weight: 600; font-size: 13px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: #b54708; }
+.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.actions button { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #c3c9d0; background: #fff; }
+.actions button.danger { height: 36px; border-color: #b54708; background: #b54708; color: #fff; }

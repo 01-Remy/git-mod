@@ -11,34 +11,44 @@ const ALLOWED = new Set(['git', 'find', 'test'])
 
 // Comme $.process.run : rend le résultat quel que soit le code de sortie, rejette au délai (après avoir arrêté la
 // commande) ou si elle ne peut pas démarrer. « still running after » est le message que le cœur reconnaît.
+// La sortie arrive ligne par ligne (sans fin de ligne) : elle est recollée avec \n, ce qui suffit au cœur, qui ne lit
+// que du texte découpé en lignes.
 export const run: Runner = (argv, init) =>
   new Promise<RunResult>((resolve, reject) => {
-    const [cmd = '', ...args] = argv
-    if (!ALLOWED.has(cmd)) return reject(new Error(`commande non autorisée : ${cmd}`))
+    const [cmd, ...args] = argv
+    if (!cmd || !ALLOWED.has(cmd)) return reject(new Error(`commande non autorisée : ${cmd ?? '(vide)'}`))
     const timeoutMs = init?.timeoutMs ?? 30_000
     const command = Command.create(cmd, args, { env: init?.env })
     const out: string[] = []
     const err: string[] = []
+    // Une seule issue : la première (fin, erreur ou délai) l'emporte, les suivantes sont ignorées.
+    let isSettled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    const settle = (finish: () => void) => {
+      if (isSettled) return
+      isSettled = true
+      clearTimeout(timer)
+      finish()
+    }
     command.stdout.on('data', line => out.push(line))
     command.stderr.on('data', line => err.push(line))
-    command.on('error', e => {
-      clearTimeout(timer)
-      reject(new Error(String(e)))
-    })
-    command.on('close', ({ code }) => {
-      clearTimeout(timer)
-      // Une commande tuée par un signal n'a pas de code : comme Claude Code, on la lit comme un échec (1).
-      resolve({ exitCode: code ?? 1, stdout: out.join('\n'), stderr: err.join('\n') })
-    })
+    command.on('error', e => settle(() => reject(new Error(String(e)))))
+    // Une commande tuée par un signal n'a pas de code : comme Claude Code, on la lit comme un échec (1).
+    command.on('close', ({ code }) => settle(() => resolve({ exitCode: code ?? 1, stdout: out.join('\n'), stderr: err.join('\n') })))
     command.spawn().then(
       child => {
-        timer = setTimeout(() => {
-          void child.kill()
-          reject(new Error(`still running after ${timeoutMs}ms`))
-        }, timeoutMs)
+        // Déjà finie avant que le lancement ne soit confirmé : pas de délai à surveiller.
+        if (isSettled) return
+        timer = setTimeout(
+          () =>
+            settle(() => {
+              child.kill().catch(() => {})
+              reject(new Error(`still running after ${timeoutMs}ms`))
+            }),
+          timeoutMs,
+        )
       },
-      e => reject(e instanceof Error ? e : new Error(String(e))),
+      e => settle(() => reject(e instanceof Error ? e : new Error(String(e)))),
     )
   })
 
