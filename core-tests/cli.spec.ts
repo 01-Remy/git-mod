@@ -217,6 +217,9 @@ describe('plusieurs racines', () => {
       assert.equal(res.code, 2, args.join(' '))
       assert.match(res.err, /Indique la racine après --root/)
     }
+    const noFolder = await gitMod('roots', 'add')
+    assert.equal(noFolder.code, 2)
+    assert.match(noFolder.err, /git-mod roots add <dossier>/)
     const unknown = await gitMod('status', `--root=${join(sandbox, 'ailleurs')}`)
     assert.equal(unknown.code, 2)
     assert.match(unknown.err, /Racine inconnue/)

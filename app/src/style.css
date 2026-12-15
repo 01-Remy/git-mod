@@ -1,0 +1,30 @@
+/* Direction A des maquettes : fond clair, un seul accent bleu-vert, orange pour « à vérifier ». */
+:root { font: 14px/1.45 Inter, system-ui, sans-serif; color: #15181d; background: #fff; }
+body { margin: 0; }
+button { font: inherit; cursor: pointer; }
+.mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.muted { color: #5a626c; }
+.pad { padding: 24px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.layout { display: flex; min-height: 100vh; }
+.side { flex: 0 0 232px; background: #f7f8fa; border-right: 1px solid #e1e5e9; padding: 18px 14px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+.label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #5a626c; padding: 0 8px 6px; }
+.root { text-align: left; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 9px 10px; display: flex; flex-direction: column; gap: 2px; }
+.root .mono { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.root .count { font-size: 12px; color: #5a626c; }
+.root.on { border-color: #0b5d63; background: #e4f0f0; }
+.hint { font-size: 12px; color: #5a626c; padding: 0 8px; }
+.main { flex: 1; min-width: 0; padding: 22px 26px; display: flex; flex-direction: column; gap: 16px; }
+h1 { margin: 0; font-size: 22px; }
+header p { margin: 4px 0 0; font-size: 13px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.toolbar button { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #c3c9d0; background: #fff; font-weight: 500; }
+.toolbar .primary { border-color: #0b5d63; background: #0b5d63; color: #fff; font-weight: 600; }
+.toolbar button:disabled { opacity: .55; cursor: default; }
+.banner { margin: 0; padding: 10px 14px; background: #f2f8f8; border: 1px solid #c9e0e0; border-radius: 8px; }
+.table { overflow-x: auto; border: 1px solid #e1e5e9; border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { background: #f7f8fa; text-align: left; color: #4a525c; font-weight: 600; padding: 9px 12px; }
+td { padding: 9px 12px; border-top: 1px solid #e9ecef; }
+td.ok { color: #0b5d63; font-weight: 700; }
+td.ko { color: #b54708; font-weight: 700; }

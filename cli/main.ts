@@ -200,6 +200,11 @@ const main = async (argv: string[]): Promise<number> => {
   const isAdd = args.command === 'roots' && args.rest[0] === 'add'
   if (args.command === 'scan' || isAdd) {
     const target = isAdd ? args.rest[1] : (args.rest[0] ?? args.root)
+    // roots add sans dossier : erreur, pas un rescan de toutes les racines.
+    if (isAdd && !target) {
+      console.error(c.missingRootToAdd)
+      return USAGE
+    }
     const targets = target ? [target] : conf.roots.map(r => r.path)
     if (!targets.length) {
       console.error(c.noRoots)

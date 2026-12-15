@@ -46,6 +46,7 @@ Les réglages par dépôt (inclus, modifs gardées, branche manuelle) se changen
   unknownRoot: (path: string) => `Racine inconnue : ${path}. Voir « git-mod roots ».`,
   missingRoot: 'Indique la racine : git-mod roots remove <dossier>',
   missingRootValue: 'Indique la racine après --root (ou -r) : --root <dossier>',
+  missingRootToAdd: 'Indique le dossier : git-mod roots add <dossier>',
   rootRemoved: (path: string) => `Racine retirée : ${path} (rien n'a été supprimé sur le disque)`,
   rootLine: (tracked: number, total: number, scannedAt: string) =>
     `${tracked} suivi(s) sur ${total} dépôt(s)${scannedAt ? ` · scan le ${scannedAt}` : ' · jamais scannée'}`,
@@ -98,6 +99,7 @@ Per-repository settings (included, local changes kept, manual branch) are edited
   unknownRoot: (path: string) => `Unknown root: ${path}. See "git-mod roots".`,
   missingRoot: 'Give the root: git-mod roots remove <folder>',
   missingRootValue: 'Give the root after --root (or -r): --root <folder>',
+  missingRootToAdd: 'Give the folder: git-mod roots add <folder>',
   rootRemoved: (path: string) => `Root removed: ${path} (nothing was deleted on disk)`,
   rootLine: (tracked: number, total: number, scannedAt: string) =>
     `${tracked} tracked out of ${total} repository(ies)${scannedAt ? ` · scanned ${scannedAt}` : ' · never scanned'}`,
