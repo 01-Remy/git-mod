@@ -71,7 +71,8 @@ const fr = {
   interrupted: (e: string) => `commande interrompue : ${e}`,
   unreachable: (e: string) => `serveur injoignable : ${e}`,
   skippedUnreachable: (e: string) => `serveur injoignable, dépôt laissé tel quel : ${e}`,
-  unreachableIgnored: (n: number) => `${n} dépôt(s) au serveur injoignable ignoré(s)`,
+  fetchNotDone: (e: string) => `récupération impossible : ${e}`,
+  unreachableIgnored: (n: number) => `${n} dépôt(s) non récupéré(s) depuis le serveur ignoré(s)`,
   backupFailed: (e: string) => `sauvegarde impossible, rien aligné : ${e}`,
   untrackedBlocking: (files: string) => `fichiers non suivis que le serveur versionne aussi, rien aligné : ${files} (déplace-les puis relance)`,
 
@@ -177,7 +178,8 @@ const en: Texts = {
   interrupted: (e: string) => `command interrupted: ${e}`,
   unreachable: (e: string) => `server unreachable: ${e}`,
   skippedUnreachable: (e: string) => `server unreachable, repository left as is: ${e}`,
-  unreachableIgnored: (n: number) => `${n} repository(ies) with an unreachable server skipped`,
+  fetchNotDone: (e: string) => `could not fetch: ${e}`,
+  unreachableIgnored: (n: number) => `${n} repository(ies) not fetched from the server skipped`,
   backupFailed: (e: string) => `backup failed, nothing aligned: ${e}`,
   untrackedBlocking: (files: string) => `untracked files the server also tracks, nothing aligned: ${files} (move them, then retry)`,
 

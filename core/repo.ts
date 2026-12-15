@@ -4,8 +4,11 @@ import type { Ctx, RunResult } from './env'
 import { baseOf, firstLine, joinNotes, lines } from './util'
 
 const TIMEOUT = 120_000
-// Commandes qui passent par le serveur (fetch, pull) : délai plus court.
-const NET_TIMEOUT = 60_000
+// Commandes qui passent par le serveur (fetch, pull). Un serveur qui ne répond pas est écarté bien avant par le
+// délai de connexion ssh ; ce délai-ci laisse le temps à un gros fetch sur une connexion lente.
+const NET_TIMEOUT = 120_000
+// Aucune question posée par git (identifiants HTTPS…) : sans terminal, elle attendrait jusqu'au délai.
+const ENV = { GIT_TERMINAL_PROMPT: '0' }
 // ssh sans question ni attente sans fin : un serveur injoignable échoue en 15 s au lieu de bloquer.
 const SSH = 'ssh -o ConnectTimeout=15 -o BatchMode=yes'
 
@@ -13,7 +16,7 @@ const SSH = 'ssh -o ConnectTimeout=15 -o BatchMode=yes'
 // sur tous les autres, et les modifs locales mises de côté sont toujours réappliquées.
 const runSafe = async (ctx: Ctx, argv: readonly string[], timeoutMs: number): Promise<RunResult> => {
   try {
-    return await ctx.run(argv, { timeoutMs })
+    return await ctx.run(argv, { timeoutMs, env: ENV })
   } catch (err) {
     return { exitCode: -1, stdout: '', stderr: ctx.t.interrupted(firstLine(err instanceof Error ? err.message : String(err))) }
   }
@@ -28,6 +31,12 @@ export const netGit = async (ctx: Ctx, path: string, timeoutMs: number, ...args:
   const ssh = own.exitCode === 0 && own.stdout.trim() ? [] : ['-c', `core.sshCommand=${SSH}`]
   return runSafe(ctx, ['git', '-C', path, ...ssh, ...args], timeoutMs)
 }
+
+// Échec dû au réseau (serveur injoignable, délai dépassé), par opposition à un échec propre au dépôt : pas de remote
+// origin, accès refusé, verrou git… Seul le premier rend les infos du serveur indisponibles.
+const NETWORK_FAILURE =
+  /ssh: connect to host|could not resolve (host|hostname)|temporary failure in name resolution|name or service not known|connection (timed out|refused|reset|closed)|network is unreachable|no route to host|operation timed out|failed to connect to/i
+export const isNetworkFailure = (res: RunResult) => res.exitCode === -1 || NETWORK_FAILURE.test(res.stderr)
 
 export const fetchOrigin = (ctx: Ctx, path: string) => netGit(ctx, path, NET_TIMEOUT, 'fetch', '-q', 'origin')
 

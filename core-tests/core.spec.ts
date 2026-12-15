@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 
 import type { RepoConf } from '../types'
 import * as actions from '../core/actions'
+import { isNetworkFailure } from '../core/repo'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
 import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
@@ -262,7 +263,38 @@ describe('serveur injoignable ou commande bloquée', () => {
     await sh(work, 'branch', 'vieux-ticket')
     const out = await actions.findMerged(hanging(work), [repo])
     assert.deepEqual(out.cleanup, [])
-    assert.match(out.message, /1 dépôt\(s\) au serveur injoignable ignoré\(s\)/)
+    assert.match(out.message, /1 dépôt\(s\) non récupéré\(s\) depuis le serveur ignoré\(s\)/)
+  })
+})
+
+describe('échec de récupération qui ne vient pas du réseau', () => {
+  test('sans remote origin : la branche par défaut est remise quand même, avec une note neutre', async () => {
+    const { repo, work } = await setup()
+    await sh(work, 'checkout', '-q', '-b', 'ticket')
+    await sh(work, 'remote', 'remove', 'origin')
+    const out = await actions.toDefaults(ctx, [repo])
+    assert.equal(await sh(work, 'branch', '--show-current'), 'main')
+    assert.match(out.rows[0]?.note ?? '', /récupération impossible/)
+    assert.doesNotMatch(out.rows[0]?.note ?? '', /injoignable/)
+  })
+
+  test('classement des échecs : seuls le réseau et le délai dépassé comptent comme « injoignable »', () => {
+    const res = (exitCode: number, stderr: string) => ({ exitCode, stdout: '', stderr })
+    assert.equal(isNetworkFailure(res(-1, 'commande interrompue')), true)
+    assert.equal(isNetworkFailure(res(128, 'ssh: connect to host git.example.invalid port 22: Network is unreachable')), true)
+    assert.equal(isNetworkFailure(res(128, "fatal: unable to access 'https://x.invalid/r.git/': Could not resolve host: x.invalid")), true)
+    assert.equal(isNetworkFailure(res(128, 'git@example.invalid: Permission denied (publickey).')), false)
+    assert.equal(isNetworkFailure(res(128, "fatal: 'origin' does not appear to be a git repository")), false)
+    assert.equal(isNetworkFailure(res(128, "fatal: unable to access 'https://x.invalid/r.git/': The requested URL returned error: 403")), false)
+  })
+
+  test('git ne pose jamais de question : GIT_TERMINAL_PROMPT=0 est passé à chaque commande', async () => {
+    const { repo } = await setup()
+    const envs: (Record<string, string> | undefined)[] = []
+    const spy: Ctx = { ...ctx, run: (argv, init) => (envs.push(init?.env), run(argv, init)) }
+    await actions.showStatus(spy, [repo])
+    assert.ok(envs.length > 0)
+    assert.ok(envs.every(e => e?.GIT_TERMINAL_PROMPT === '0'))
   })
 })
 

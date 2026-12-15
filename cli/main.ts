@@ -18,11 +18,11 @@ const OK = 0
 const TO_CHECK = 1
 const USAGE = 2
 
-const run = (argv: readonly string[], init?: { timeoutMs?: number }) =>
+const run = (argv: readonly string[], init?: { timeoutMs?: number; env?: Record<string, string> }) =>
   new Promise<RunResult>((resolve, reject) => {
     const [cmd = '', ...args] = argv
     // Pas d'invite de mot de passe : sans terminal relié, git attendrait indéfiniment.
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...init?.env }
     execFile(cmd, args, { timeout: init?.timeoutMs ?? 120_000, maxBuffer: 64 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
       if (err && typeof code !== 'number') return reject(err)
