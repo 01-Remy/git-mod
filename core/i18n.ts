@@ -68,6 +68,10 @@ const fr = {
   notDiverged: 'n\'est plus divergente, rien à aligner',
   detachedHead: 'aucune branche active (HEAD détaché), rien à aligner',
   fetchFailed: (e: string) => `récupération depuis le serveur impossible, rien aligné : ${e}`,
+  interrupted: (e: string) => `commande interrompue : ${e}`,
+  unreachable: (e: string) => `serveur injoignable : ${e}`,
+  skippedUnreachable: (e: string) => `serveur injoignable, dépôt laissé tel quel : ${e}`,
+  unreachableIgnored: (n: number) => `${n} dépôt(s) au serveur injoignable ignoré(s)`,
   backupFailed: (e: string) => `sauvegarde impossible, rien aligné : ${e}`,
   untrackedBlocking: (files: string) => `fichiers non suivis que le serveur versionne aussi, rien aligné : ${files} (déplace-les puis relance)`,
 
@@ -170,6 +174,10 @@ const en: Texts = {
   notDiverged: 'no longer diverged, nothing to align',
   detachedHead: 'no current branch (detached HEAD), nothing to align',
   fetchFailed: (e: string) => `could not fetch from the server, nothing aligned: ${e}`,
+  interrupted: (e: string) => `command interrupted: ${e}`,
+  unreachable: (e: string) => `server unreachable: ${e}`,
+  skippedUnreachable: (e: string) => `server unreachable, repository left as is: ${e}`,
+  unreachableIgnored: (n: number) => `${n} repository(ies) with an unreachable server skipped`,
   backupFailed: (e: string) => `backup failed, nothing aligned: ${e}`,
   untrackedBlocking: (files: string) => `untracked files the server also tracks, nothing aligned: ${files} (move them, then retry)`,
 

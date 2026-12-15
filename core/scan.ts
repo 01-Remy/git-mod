@@ -1,7 +1,7 @@
 // Recherche des dépôts d'un dossier et réglages par dépôt.
 import type { RepoConf } from '../types'
 import type { Ctx } from './env'
-import { git } from './repo'
+import { git, netGit } from './repo'
 import { BRANCH_NAME, lines, mapLimit } from './util'
 
 export const normalizeRoot = (value: string) => value.trim().replace(/\/+$/, '')
@@ -20,8 +20,8 @@ export const findRepos = async (ctx: Ctx, root: string) => {
 
 // Branche par défaut annoncée par le serveur, sinon celle connue en local.
 export const detectDefault = async (ctx: Ctx, path: string) => {
-  const remote = await ctx.run(['git', '-C', path, 'ls-remote', '--symref', 'origin', 'HEAD'], { timeoutMs: 20_000 }).catch(() => null)
-  const fromServer = remote?.stdout.match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1]
+  const remote = await netGit(ctx, path, 20_000, 'ls-remote', '--symref', 'origin', 'HEAD')
+  const fromServer = remote.stdout.match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1]
   if (fromServer) return { branch: fromServer, source: 'server' as const }
   const local = await git(ctx, path, 'symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD')
   const fromLocal = local.stdout.trim().replace(/^origin\//, '')

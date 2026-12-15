@@ -219,6 +219,53 @@ describe('alignement sur le serveur', () => {
   })
 })
 
+describe('serveur injoignable ou commande bloquée', () => {
+  // Contexte où les commandes réseau d'un dépôt n'aboutissent jamais : ctx.run lève, comme $.process.run au délai.
+  const hanging = (path: string): Ctx => ({
+    ...ctx,
+    run: (argv, init) =>
+      argv.includes(path) && (argv.includes('fetch') || argv.includes('pull'))
+        ? Promise.reject(new Error('$.process.run(git) aborted: still running after 60000ms'))
+        : run(argv, init),
+  })
+
+  test('un dépôt bloqué n\'arrête pas l\'action sur les autres, et il est laissé tel quel', async () => {
+    const a = await setup()
+    const b = await setup()
+    await sh(a.work, 'checkout', '-q', '-b', 'ticket')
+    await sh(b.work, 'checkout', '-q', '-b', 'ticket')
+    const repos = [a.repo, { ...b.repo, name: 'bloque' }]
+    const out = await actions.toDefaults(hanging(b.work), repos)
+    assert.equal(out.rows.length, 2)
+    assert.equal(await sh(a.work, 'branch', '--show-current'), 'main')
+    assert.equal(await sh(b.work, 'branch', '--show-current'), 'ticket')
+    const blocked = out.rows.find(r => r.name === 'bloque')
+    assert.equal(blocked?.isOk, false)
+    assert.match(blocked?.note ?? '', /serveur injoignable, dépôt laissé tel quel : commande interrompue/)
+    // L'état signale le dépôt sans planter.
+    const status = await actions.showStatus(hanging(b.work), repos)
+    assert.match(status.rows.find(r => r.name === 'bloque')?.note ?? '', /serveur injoignable/)
+  })
+
+  test('un pull bloqué réapplique quand même les modifs locales mises de côté', async () => {
+    const { repo, work } = await setup()
+    writeFileSync(join(work, 'config.php'), 'modif locale\n')
+    const keep = { ...repo, keepsLocal: true }
+    const out = await actions.pullCurrent(hanging(work), [keep])
+    assert.equal(out.rows[0]?.isOk, false)
+    assert.equal(readFileSync(join(work, 'config.php'), 'utf8'), 'modif locale\n')
+    assert.equal(await sh(work, 'stash', 'list'), '')
+  })
+
+  test('les branches fusionnées ne sont pas cherchées sur un dépôt au serveur injoignable', async () => {
+    const { repo, work } = await setup()
+    await sh(work, 'branch', 'vieux-ticket')
+    const out = await actions.findMerged(hanging(work), [repo])
+    assert.deepEqual(out.cleanup, [])
+    assert.match(out.message, /1 dépôt\(s\) au serveur injoignable ignoré\(s\)/)
+  })
+})
+
 describe('scan et réglages', () => {
   let c: Awaited<ReturnType<typeof setup>>
   before(async () => {
