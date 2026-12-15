@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 
 import type { RepoConf } from '../types'
 import * as actions from '../core/actions'
+import { NOT_RUN, TIMED_OUT, isNetworkFailure } from '../core/repo'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
 import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
@@ -225,7 +226,7 @@ describe('serveur injoignable ou commande bloquée', () => {
     ...ctx,
     run: (argv, init) =>
       argv.includes(path) && (argv.includes('fetch') || argv.includes('pull'))
-        ? Promise.reject(new Error('$.process.run(git) aborted: still running after 60000ms'))
+        ? Promise.reject(new Error('$.process.run(git) aborted: still running after 120000ms'))
         : run(argv, init),
   })
 
@@ -262,7 +263,68 @@ describe('serveur injoignable ou commande bloquée', () => {
     await sh(work, 'branch', 'vieux-ticket')
     const out = await actions.findMerged(hanging(work), [repo])
     assert.deepEqual(out.cleanup, [])
-    assert.match(out.message, /1 dépôt\(s\) au serveur injoignable ignoré\(s\)/)
+    assert.match(out.message, /1 dépôt\(s\) non récupéré\(s\) depuis le serveur ignoré\(s\)/)
+  })
+})
+
+describe('échec de récupération qui ne vient pas du réseau', () => {
+  test('sans remote origin : la branche par défaut est remise quand même, avec une note neutre', async () => {
+    const { repo, work } = await setup()
+    await sh(work, 'checkout', '-q', '-b', 'ticket')
+    await sh(work, 'remote', 'remove', 'origin')
+    const out = await actions.toDefaults(ctx, [repo])
+    assert.equal(await sh(work, 'branch', '--show-current'), 'main')
+    assert.match(out.rows[0]?.note ?? '', /récupération impossible/)
+    assert.doesNotMatch(out.rows[0]?.note ?? '', /injoignable/)
+  })
+
+  test('classement des échecs : seuls le réseau et le délai dépassé comptent comme « injoignable »', () => {
+    const res = (exitCode: number, stderr: string) => ({ exitCode, stdout: '', stderr })
+    assert.equal(isNetworkFailure(res(TIMED_OUT, 'commande interrompue')), true)
+    assert.equal(isNetworkFailure(res(NOT_RUN, 'commande interrompue : spawn git ENOENT')), false)
+    assert.equal(isNetworkFailure(res(128, 'error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502')), true)
+    assert.equal(isNetworkFailure(res(128, 'fatal: the remote end hung up unexpectedly')), true)
+    assert.equal(isNetworkFailure(res(128, 'ssh: connect to host git.example.invalid port 22: Network is unreachable')), true)
+    assert.equal(isNetworkFailure(res(128, "fatal: unable to access 'https://x.invalid/r.git/': Could not resolve host: x.invalid")), true)
+    assert.equal(isNetworkFailure(res(128, 'git@example.invalid: Permission denied (publickey).')), false)
+    assert.equal(isNetworkFailure(res(128, "fatal: 'origin' does not appear to be a git repository")), false)
+    assert.equal(isNetworkFailure(res(128, "fatal: unable to access 'https://x.invalid/r.git/': The requested URL returned error: 403")), false)
+  })
+
+  test('délai dépassé ou git introuvable : seul le premier compte comme « injoignable »', async () => {
+    const { repo, work } = await setup()
+    await sh(work, 'checkout', '-q', '-b', 'ticket')
+    const failing = (message: string): Ctx => ({
+      ...ctx,
+      run: (argv, init) => (argv.includes('fetch') ? Promise.reject(new Error(message)) : run(argv, init)),
+    })
+    const timedOut = await actions.toDefaults(failing('$.process.run(git) aborted: still running after 120000ms'), [repo])
+    assert.match(timedOut.rows[0]?.note ?? '', /injoignable/)
+    assert.equal(await sh(work, 'branch', '--show-current'), 'ticket')
+    // « timeout » dans un chemin ne doit pas faire croire à un délai dépassé.
+    const notRun = await actions.toDefaults(failing('spawn /opt/timeout-tools/git ENOENT'), [repo])
+    assert.match(notRun.rows[0]?.note ?? '', /récupération impossible/)
+    assert.equal(await sh(work, 'branch', '--show-current'), 'main')
+  })
+
+  test('les commandes réseau tournent avec des messages en anglais (LC_ALL=C)', async () => {
+    const { repo } = await setup()
+    const seen: { argv: readonly string[]; env?: Record<string, string> }[] = []
+    const spy: Ctx = { ...ctx, run: (argv, init) => (seen.push({ argv, env: init?.env }), run(argv, init)) }
+    await actions.showStatus(spy, [repo])
+    const fetch = seen.find(c => c.argv.includes('fetch'))
+    assert.equal(fetch?.env?.LC_ALL, 'C')
+    // Les autres gardent la langue de l'utilisateur.
+    assert.equal(seen.find(c => c.argv.includes('status'))?.env?.LC_ALL, undefined)
+  })
+
+  test('git ne pose jamais de question : GIT_TERMINAL_PROMPT=0 est passé à chaque commande', async () => {
+    const { repo } = await setup()
+    const envs: (Record<string, string> | undefined)[] = []
+    const spy: Ctx = { ...ctx, run: (argv, init) => (envs.push(init?.env), run(argv, init)) }
+    await actions.showStatus(spy, [repo])
+    assert.ok(envs.length > 0)
+    assert.ok(envs.every(e => e?.GIT_TERMINAL_PROMPT === '0'))
   })
 })
 

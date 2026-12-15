@@ -4,18 +4,30 @@ import type { Ctx, RunResult } from './env'
 import { baseOf, firstLine, joinNotes, lines } from './util'
 
 const TIMEOUT = 120_000
-// Commandes qui passent par le serveur (fetch, pull) : délai plus court.
-const NET_TIMEOUT = 60_000
+// Commandes qui passent par le serveur (fetch, pull). Un serveur qui ne répond pas est écarté bien avant par le
+// délai de connexion ssh ; ce délai-ci laisse le temps à un gros fetch sur une connexion lente.
+const NET_TIMEOUT = 120_000
+// Aucune question posée par git (identifiants HTTPS…) : sans terminal, elle attendrait jusqu'au délai.
+const ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' }
 // ssh sans question ni attente sans fin : un serveur injoignable échoue en 15 s au lieu de bloquer.
 const SSH = 'ssh -o ConnectTimeout=15 -o BatchMode=yes'
 
+// Code rendu pour une commande arrêtée au délai, et pour une commande qui n'a pas pu tourner (git introuvable…).
+export const TIMED_OUT = -1
+export const NOT_RUN = -2
+// Message d'une commande arrêtée au délai : Claude Code et le runner de la commande en ligne disent tous deux
+// « still running after ». Volontairement étroit : un mot comme « timeout » dans un chemin ne doit pas faire passer
+// un git introuvable pour un serveur injoignable.
+const TIMEOUT_ERROR = /still running after|\bETIMEDOUT\b/
+
 // Ne lève jamais : un délai dépassé devient un résultat en échec. Un seul dépôt bloqué n'arrête donc pas l'action
 // sur tous les autres, et les modifs locales mises de côté sont toujours réappliquées.
-const runSafe = async (ctx: Ctx, argv: readonly string[], timeoutMs: number): Promise<RunResult> => {
+const runSafe = async (ctx: Ctx, argv: readonly string[], timeoutMs: number, env = ENV): Promise<RunResult> => {
   try {
-    return await ctx.run(argv, { timeoutMs })
+    return await ctx.run(argv, { timeoutMs, env })
   } catch (err) {
-    return { exitCode: -1, stdout: '', stderr: ctx.t.interrupted(firstLine(err instanceof Error ? err.message : String(err))) }
+    const message = firstLine(err instanceof Error ? err.message : String(err))
+    return { exitCode: TIMEOUT_ERROR.test(message) ? TIMED_OUT : NOT_RUN, stdout: '', stderr: ctx.t.interrupted(message) }
   }
 }
 
@@ -26,8 +38,35 @@ export const git = (ctx: Ctx, path: string, ...args: string[]) => runSafe(ctx, [
 export const netGit = async (ctx: Ctx, path: string, timeoutMs: number, ...args: string[]) => {
   const own = await git(ctx, path, 'config', '--get', 'core.sshCommand')
   const ssh = own.exitCode === 0 && own.stdout.trim() ? [] : ['-c', `core.sshCommand=${SSH}`]
-  return runSafe(ctx, ['git', '-C', path, ...ssh, ...args], timeoutMs)
+  // Messages en anglais pour les commandes réseau : ceux du système (« Network is unreachable »…) seraient sinon
+  // traduits et échapperaient à isNetworkFailure.
+  return runSafe(ctx, ['git', '-C', path, ...ssh, ...args], timeoutMs, { ...ENV, LC_ALL: 'C' })
 }
+
+// Échec dû au réseau (serveur injoignable ou qui ne répond plus, délai dépassé), par opposition à un échec propre au
+// dépôt : pas de remote origin, accès refusé, verrou git, git introuvable… Seul le premier rend les infos du serveur
+// indisponibles.
+const NETWORK_FAILURE = new RegExp(
+  [
+    'ssh: connect to host',
+    'could not resolve (host|hostname)',
+    'temporary failure in name resolution',
+    'name or service not known',
+    'connection (timed out|refused|reset|closed)',
+    'network is unreachable',
+    'no route to host',
+    'operation timed out',
+    'failed to connect to',
+    'remote end hung up unexpectedly',
+    'early eof',
+    'empty reply from server',
+    'http 50[234]',
+    'returned error: 50[234]',
+    'ssl connection timeout',
+  ].join('|'),
+  'i',
+)
+export const isNetworkFailure = (res: RunResult) => res.exitCode === TIMED_OUT || NETWORK_FAILURE.test(res.stderr)
 
 export const fetchOrigin = (ctx: Ctx, path: string) => netGit(ctx, path, NET_TIMEOUT, 'fetch', '-q', 'origin')
 

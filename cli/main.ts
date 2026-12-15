@@ -18,13 +18,18 @@ const OK = 0
 const TO_CHECK = 1
 const USAGE = 2
 
-const run = (argv: readonly string[], init?: { timeoutMs?: number }) =>
+const run = (argv: readonly string[], init?: { timeoutMs?: number; env?: Record<string, string> }) =>
   new Promise<RunResult>((resolve, reject) => {
     const [cmd = '', ...args] = argv
     // Pas d'invite de mot de passe : sans terminal relié, git attendrait indéfiniment.
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-    execFile(cmd, args, { timeout: init?.timeoutMs ?? 120_000, maxBuffer: 64 * 1024 * 1024, env }, (err, stdout, stderr) => {
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...init?.env }
+    const timeoutMs = init?.timeoutMs ?? 120_000
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const code = (err as { code?: unknown } | null)?.code
+      // Arrêtée au délai : le dire, pour que le cœur la classe en « délai dépassé » et pas en autre échec.
+      // (Une sortie trop longue tue aussi la commande, mais avec son propre code : ce n'est pas un délai.)
+      const isTimeout = !!err && (err as { killed?: boolean }).killed === true && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+      if (isTimeout) return reject(new Error(`still running after ${timeoutMs}ms`))
       if (err && typeof code !== 'number') return reject(err)
       resolve({ exitCode: typeof code === 'number' ? code : 0, stdout, stderr })
     })
