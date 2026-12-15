@@ -1,5 +1,6 @@
-// Écran principal (direction A des maquettes) : racines à gauche, actions, résultat de la dernière action.
-// Une seule action à la fois ; celles qui suppriment ou réécrivent passent par une confirmation (dialogs.tsx).
+// Fenêtre principale (direction A des maquettes) : racines à gauche ; à droite les actions et le résultat de la
+// dernière, ou les réglages (Settings.tsx). Une seule action à la fois ; celles qui suppriment ou réécrivent passent
+// par une confirmation (dialogs.tsx). Toute écriture de la config se fait sous le verrou partagé.
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 
@@ -7,18 +8,27 @@ import * as actions from '../../core/actions'
 import type { Outcome } from '../../core/actions'
 import type { Ctx } from '../../core/env'
 import { texts } from '../../core/i18n'
-import { trackedRepos } from '../../core/roots'
+import { EMPTY_CONFIG, findRoot, removeRoot, trackedRepos, withScan } from '../../core/roots'
 import type { AppConfig } from '../../core/roots'
-import { BRANCH_NAME } from '../../core/util'
+import { scanRepos } from '../../core/scan'
+import { BRANCH_NAME, now } from '../../core/util'
 import type { Cleanup, Row } from '../../types'
-import { AlignDialog, MergedDialog } from './dialogs'
-import { exists, loadOrEmpty, run, withLock } from './host'
+import { AddRootDialog, AlignDialog, MergedDialog, RemoveRootDialog } from './dialogs'
+import { configPath, exists, loadConfig, loadOrEmpty, run, saveConfig, updateConfig, withLock } from './host'
 import type { Busy } from './host'
+import { Settings } from './Settings'
 
 type Loaded = { config: AppConfig } | { error: string } | null
 // Résultat affiché : l'action, sur quelle racine (null = toutes), quand, et ce que le cœur a rendu.
 type Result = { label: string; scope: string | null; at: string; outcome: Outcome }
-type Pending = { kind: 'merged'; cleanup: Cleanup[] } | { kind: 'align'; rows: Row[] } | null
+type Pending =
+  | { kind: 'merged'; cleanup: Cleanup[] }
+  | { kind: 'align'; rows: Row[] }
+  | { kind: 'addRoot' }
+  | { kind: 'removeRoot'; path: string }
+  | null
+// Message des réglages : résultat d'un scan, d'un enregistrement refusé…
+type Notice = { text: string; isWarn: boolean } | null
 
 const time = () => new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
@@ -35,12 +45,16 @@ export const App = () => {
   const [pending, setPending] = useState<Pending>(null)
   const [branch, setBranch] = useState('')
   const [onlyToCheck, setOnlyToCheck] = useState(false)
+  const [view, setView] = useState<'actions' | 'settings'>('actions')
+  const [notice, setNotice] = useState<Notice>(null)
+  const [configFile, setConfigFile] = useState('')
 
   useEffect(() => {
     loadOrEmpty().then(
       config => setLoaded({ config }),
       err => setLoaded({ error: message(err) }),
     )
+    configPath().then(setConfigFile, () => {})
   }, [])
 
   const config = loaded && 'config' in loaded ? loaded.config : null
@@ -115,6 +129,74 @@ export const App = () => {
     void perform(t.alignAction, () => actions.alignDiverged(ctx, targets))
   }
 
+  // ---- réglages : chaque changement relit la config, l'applique et l'enregistre sous le verrou ----
+
+  // Exécute une écriture de config ; rend la nouvelle config, ou null (occupé, erreur : dit dans le message).
+  const saving = async (label: string, work: () => Promise<{ value: AppConfig; text?: string } | Busy | null>) => {
+    if (busy) return null
+    setBusy(label)
+    try {
+      const res = await work()
+      if (!res) return null
+      if ('busyPid' in res) {
+        setNotice({ text: busyText(res), isWarn: true })
+        return null
+      }
+      setLoaded({ config: res.value })
+      setNotice(res.text ? { text: res.text, isWarn: false } : null)
+      return res.value
+    } catch (err) {
+      setNotice({ text: t.failure(message(err)), isWarn: true })
+      return null
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const change = (label: string, fn: (c: AppConfig) => AppConfig) => void saving(label, () => updateConfig(fn))
+
+  // Scan d'une racine (ajoutée si besoin) : les réglages connus de ses dépôts sont gardés. Sous le verrou du début à
+  // la fin, comme « git-mod scan ». `isTracked` faux : les dépôts nouveaux arrivent non suivis.
+  const scan = (path: string, isTracked = true) =>
+    saving(t.scanAction, async () => {
+      let text = ''
+      const locked = await withLock(async () => {
+        const current = (await loadConfig()) ?? EMPTY_CONFIG
+        const known = findRoot(current, path)?.repos ?? []
+        const out = await scanRepos(ctx, path, known)
+        text = out.message
+        if (!out.found) return null
+        const knownPaths = new Set(known.map(r => r.path))
+        const repos = isTracked ? out.found.repos : out.found.repos.map(r => (knownPaths.has(r.path) ? r : { ...r, isIncluded: false }))
+        const next = withScan(current, out.found.root, repos, now())
+        await saveConfig(next)
+        return next
+      })
+      if ('busyPid' in locked) return locked
+      if (!locked.value) {
+        setNotice({ text, isWarn: true })
+        return null
+      }
+      return { value: locked.value, text }
+    })
+
+  const addRoot = async (path: string, isTracked: boolean) => {
+    setPending(null)
+    setView('settings')
+    const next = await scan(path, isTracked)
+    const added = next && findRoot(next, path)
+    if (added) setRoot(added.path)
+  }
+
+  const confirmRemoveRoot = async (path: string) => {
+    setPending(null)
+    const next = await saving(`Retrait de ${path}`, async () => {
+      const res = await updateConfig(c => removeRoot(c, path))
+      return 'busyPid' in res ? res : { value: res.value, text: `Racine retirée : ${path} (rien n'a été supprimé sur le disque)` }
+    })
+    if (next) setRoot(null)
+  }
+
   const roots = config.roots
   const total = roots.reduce((n, r) => n + r.repos.length, 0)
   const rows = result?.outcome.rows ?? []
@@ -153,9 +235,50 @@ export const App = () => {
             </span>
           </button>
         ))}
-        {!roots.length && <p className="hint">Aucune racine. Pour l'instant : git-mod roots add /var/www</p>}
+        <button type="button" className="add-root" disabled={!!busy} onClick={() => setPending({ kind: 'addRoot' })}>
+          + Ajouter une racine
+        </button>
+        <span className="grow" />
+        <button
+          type="button"
+          className="nav-link"
+          aria-pressed={view === 'settings'}
+          onClick={() => {
+            setNotice(null)
+            setView(view === 'settings' ? 'actions' : 'settings')
+          }}
+        >
+          {view === 'settings' ? '← Actions' : t.settingsTitle}
+        </button>
       </nav>
 
+      {view === 'settings' ? (
+        <main className="main">
+          {busy && (
+            <p className="banner" aria-live="polite">
+              <strong>{busy}</strong> <span>{t.running}</span>
+            </p>
+          )}
+          {notice && !busy && (
+            <p className={notice.isWarn ? 'banner warn' : 'banner'} aria-live="polite">
+              {notice.text}
+            </p>
+          )}
+          <Settings
+            t={t}
+            config={config}
+            root={root}
+            isBusy={!!busy}
+            configFile={configFile}
+            onChange={change}
+            onScan={path => void scan(path)}
+            onAddRoot={() => setPending({ kind: 'addRoot' })}
+            onRemoveRoot={path => setPending({ kind: 'removeRoot', path })}
+            onPickRoot={setRoot}
+            onBack={() => setRoot(null)}
+          />
+        </main>
+      ) : (
       <main className="main">
         <header>
           <h1>{root ?? 'Toutes les racines'}</h1>
@@ -251,11 +374,16 @@ export const App = () => {
           </>
         )}
 
-        <p className="foot muted small">Une seule action à la fois · ~/.config/git-mod/config.json</p>
+        <p className="foot muted small">Une seule action à la fois · {configFile}</p>
       </main>
+      )}
 
       {pending?.kind === 'merged' && <MergedDialog t={t} cleanup={pending.cleanup} onConfirm={deleteMerged} onCancel={cancelPending} />}
       {pending?.kind === 'align' && <AlignDialog t={t} rows={pending.rows} onConfirm={align} onCancel={() => setPending(null)} />}
+      {pending?.kind === 'addRoot' && <AddRootDialog t={t} onConfirm={(path, isTracked) => void addRoot(path, isTracked)} onCancel={() => setPending(null)} />}
+      {pending?.kind === 'removeRoot' && (
+        <RemoveRootDialog t={t} path={pending.path} onConfirm={() => void confirmRemoveRoot(pending.path)} onCancel={() => setPending(null)} />
+      )}
     </div>
   )
 }

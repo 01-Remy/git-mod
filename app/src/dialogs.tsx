@@ -1,12 +1,12 @@
 // Boîtes de confirmation des actions qui suppriment ou réécrivent : branches fusionnées, alignement sur le serveur.
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 
 import type { Texts } from '../../core/i18n'
 import type { Cleanup, Row } from '../../types'
 
 // Fenêtre modale native : Échap ou « Annuler » la ferment sans rien faire.
-const Modal = ({ title, onCancel, children }: { title: string; onCancel: () => void; children: ReactNode }) => {
+export const Modal = ({ title, onCancel, children }: { title: string; onCancel: () => void; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
@@ -114,6 +114,85 @@ export const AlignDialog = ({
       </button>
       <button type="button" className="danger" onClick={onConfirm}>
         {t.alignConfirm}
+      </button>
+    </div>
+  </Modal>
+)
+
+// Ajout d'une racine : un dossier absolu, scanné aussitôt. Les dépôts trouvés peuvent être suivis ou non d'emblée.
+export const AddRootDialog = ({
+  t,
+  onConfirm,
+  onCancel,
+}: {
+  t: Texts
+  onConfirm: (path: string, isTracked: boolean) => void
+  onCancel: () => void
+}) => {
+  const [path, setPath] = useState('')
+  const [isTracked, setTracked] = useState(true)
+  const value = path.trim()
+  const isValid = value.startsWith('/')
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (isValid) onConfirm(value, isTracked)
+  }
+  return (
+    <Modal title="Ajouter une racine" onCancel={onCancel}>
+      <form onSubmit={submit}>
+        <p className="muted">Un dossier qui contient des dépôts git, à n'importe quelle profondeur. git-mod les cherche aussitôt.</p>
+        <label htmlFor="new-root" className="field-label">
+          Dossier
+        </label>
+        <input
+          id="new-root"
+          className="mono field"
+          placeholder="/home/remy/dev"
+          value={path}
+          autoFocus
+          aria-invalid={!!value && !isValid}
+          onChange={e => setPath(e.target.value)}
+        />
+        {value && !isValid && <p className="error small">{t.rootInvalid}</p>}
+        <label className="check">
+          <input type="checkbox" checked={isTracked} onChange={e => setTracked(e.target.checked)} />
+          Suivre les dépôts trouvés
+        </label>
+        <p className="muted small">node_modules et vendor sont ignorés. Le scan interroge le serveur de chaque dépôt : il peut prendre une minute.</p>
+        <div className="actions">
+          <button type="button" onClick={onCancel}>
+            {t.cancel}
+          </button>
+          <button type="submit" className="primary" disabled={!isValid}>
+            Ajouter et scanner
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+// Retrait d'une racine : seulement de la config, rien n'est supprimé sur le disque.
+export const RemoveRootDialog = ({
+  t,
+  path,
+  onConfirm,
+  onCancel,
+}: {
+  t: Texts
+  path: string
+  onConfirm: () => void
+  onCancel: () => void
+}) => (
+  <Modal title={`Retirer la racine ${path} ?`} onCancel={onCancel}>
+    <p className="muted">git-mod oublie cette racine et les réglages de ses dépôts (suivi, branche corrigée, modifs gardées).</p>
+    <p className="info">Rien n'est supprimé sur le disque : les dépôts et leurs branches restent intacts.</p>
+    <div className="actions">
+      <button type="button" onClick={onCancel}>
+        {t.cancel}
+      </button>
+      <button type="button" className="danger" onClick={onConfirm}>
+        Retirer la racine
       </button>
     </div>
   </Modal>

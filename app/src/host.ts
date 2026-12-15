@@ -51,3 +51,14 @@ export const withLock = async <T>(work: () => Promise<T>): Promise<{ value: T } 
     await invoke('lock_release')
   }
 }
+
+// ---- modifications de la config ----
+
+// Applique un changement à la config telle qu'elle est sur le disque au moment d'écrire, sous le verrou : un
+// changement fait entre-temps par la commande en ligne (ou un scan) n'est jamais écrasé.
+export const updateConfig = (change: (config: AppConfig) => AppConfig) =>
+  withLock(async () => {
+    const next = change((await loadConfig()) ?? EMPTY_CONFIG)
+    await saveConfig(next)
+    return next
+  })
