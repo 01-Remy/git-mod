@@ -15,15 +15,16 @@ const isRepo = (r: unknown): r is RepoConf => {
 
 // Ne garde que ce qui a la forme attendue : un fichier édité à la main ne doit pas faire planter une action.
 const parseRepos = (raw: unknown): RepoConf[] =>
-  (Array.isArray(raw) ? raw : []).filter(isRepo).map(r => ({
-    path: r.path,
+  (Array.isArray(raw) ? raw : []).filter(isRepo).map((r): RepoConf => ({
+    // Résolu comme la racine : un dépôt trouvé sous « /var/www/. » doit rester reconnu par le prochain scan.
+    path: normalizeRoot(r.path),
     name: r.name,
     isIncluded: r.isIncluded,
     keepsLocal: r.keepsLocal === true,
     manualBranch: typeof r.manualBranch === 'string' ? r.manualBranch : '',
     detectedBranch: typeof r.detectedBranch === 'string' ? r.detectedBranch : '',
     detectSource: r.detectSource === 'server' || r.detectSource === 'local' ? r.detectSource : 'unknown',
-  }))
+  })).filter(r => r.path)
 
 // Lit une config : la forme à plusieurs racines, ou l'ancienne à une seule racine (commande en ligne d'avant, store
 // du mod Claude Code), convertie au passage. Lève si ce n'est ni l'une ni l'autre.
@@ -37,7 +38,8 @@ export const parseAppConfig = (raw: unknown): AppConfig => {
     for (const r of c.roots as { path?: unknown; scannedAt?: unknown; repos?: unknown }[]) {
       if (!r || typeof r.path !== 'string' || !r.path.startsWith('/')) continue
       const path = normalizeRoot(r.path)
-      if (roots.some(x => x.path === path)) continue
+      // « / » ou « /home/.. » : une racine vide serait prise pour « toutes les racines ».
+      if (!path || roots.some(x => x.path === path)) continue
       roots.push({ path, scannedAt: typeof r.scannedAt === 'string' ? r.scannedAt : '', repos: parseRepos(r.repos) })
     }
     return { version: 2, lang, roots }

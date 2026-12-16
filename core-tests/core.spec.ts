@@ -428,6 +428,16 @@ describe('config à plusieurs racines', () => {
     assert.equal(conf.roots[0]?.repos.length, 1)
   })
 
+  test('racines et dépôts notés avec « . » ou « .. » résolus, racine vide écartée', () => {
+    const conf = parseAppConfig({ roots: [
+      { path: '/var/www/.', repos: [repo('/var/www/./x', { isIncluded: false }), repo('/..')] },
+      { path: '/var/www' },
+      { path: '/home/..', repos: [repo('/home/../y')] },
+    ] })
+    assert.deepEqual(conf.roots.map(r => r.path), ['/var/www'])
+    assert.deepEqual(conf.roots[0]?.repos, [repo('/var/www/x', { name: 'x', isIncluded: false })])
+  })
+
   test('ajout, scan qui garde les réglages, retrait', () => {
     let conf = addRoot(parseAppConfig({ roots: [] }), '/dev/')
     assert.deepEqual(conf.roots.map(r => r.path), ['/dev'])
