@@ -32,7 +32,7 @@ fn same(args: &[&str], expected: &[&str]) -> bool {
 fn git_subcommand_ok(cmd: &str, args: &[&str]) -> bool {
     match cmd {
         "config" => same(args, &["--get", "core.sshCommand"]),
-        "fetch" => same(args, &["-q", "origin"]),
+        "fetch" => same(args, &["-q", "--prune", "origin"]),
         "pull" => same(args, &["-q", "--ff-only"]),
         "ls-remote" => same(args, &["--symref", "origin", "HEAD"]),
         "status" => same(args, &["--porcelain", "-uno"]),
@@ -138,8 +138,8 @@ mod tests {
         let ssh = format!("core.sshCommand={SSH}");
         let cases: Vec<Vec<&str>> = vec![
             vec!["config", "--get", "core.sshCommand"],
-            vec!["-c", &ssh, "fetch", "-q", "origin"],
-            vec!["fetch", "-q", "origin"],
+            vec!["-c", &ssh, "fetch", "-q", "--prune", "origin"],
+            vec!["fetch", "-q", "--prune", "origin"],
             vec!["-c", &ssh, "pull", "-q", "--ff-only"],
             vec!["-c", &ssh, "ls-remote", "--symref", "origin", "HEAD"],
             vec!["branch", "--show-current"],
@@ -177,7 +177,7 @@ mod tests {
             vec!["fetch", "--upload-pack=touch /tmp/x", "origin"],
             vec!["fetch", "-q", "ext::sh -c touch% /tmp/x"],
             vec!["ls-remote", "-u", "touch /tmp/x", "origin"],
-            vec!["-c", "core.sshCommand=touch /tmp/x", "fetch", "-q", "origin"],
+            vec!["-c", "core.sshCommand=touch /tmp/x", "fetch", "-q", "--prune", "origin"],
             vec!["-c", "alias.x=!touch /tmp/x", "x"],
             vec!["config", "core.sshCommand", "touch /tmp/x"],
             vec!["config", "--global", "--get", "core.sshCommand"],
