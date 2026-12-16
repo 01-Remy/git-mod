@@ -151,6 +151,16 @@ describe('bascule de branche', () => {
     assert.equal(await sh(b.work, 'branch', '--show-current'), 'main')
   })
 
+  test('ne recrée pas une branche supprimée en local et sur le serveur', async () => {
+    const { repo, seed, work } = await setup()
+    await sh(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/ticket')
+    await sh(work, 'fetch', '-q')
+    await sh(seed, 'push', '-q', 'origin', '--delete', 'ticket')
+    const out = await actions.switchBranch(ctx, [repo], 'ticket')
+    assert.equal(out.message, ctx.t.noRepoHas('ticket'))
+    assert.equal(await sh(work, 'branch', '--show-current'), 'main')
+  })
+
   test('refuse un nom de branche qui ressemble à une option', async () => {
     const { repo } = await setup()
     const out = await actions.switchBranch(ctx, [repo], '--force')

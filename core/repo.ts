@@ -69,7 +69,7 @@ const NETWORK_FAILURE = new RegExp(
 )
 export const isNetworkFailure = (res: RunResult) => res.exitCode === TIMED_OUT || NETWORK_FAILURE.test(res.stderr)
 
-export const fetchOrigin = (ctx: Ctx, path: string) => netGit(ctx, path, NET_TIMEOUT, 'fetch', '-q', 'origin')
+export const fetchOrigin = (ctx: Ctx, path: string) => netGit(ctx, path, NET_TIMEOUT, 'fetch', '-q', '--prune', 'origin')
 
 // ---- état d'un dépôt ----
 
