@@ -11,7 +11,8 @@ import { withManualBranch } from '../../core/scan'
 import { baseOf } from '../../core/util'
 import type { Lang, RepoConf } from '../../types'
 
-type Change = (label: string, change: (config: AppConfig) => AppConfig) => void
+// Rend vrai si le changement est enregistré (faux : verrou pris ou erreur, dit dans le message de l'écran).
+type Change = (label: string, change: (config: AppConfig) => AppConfig) => Promise<boolean>
 
 type Props = {
   t: Texts
@@ -96,13 +97,13 @@ const General = ({ t, config, isBusy, configFile, onChange, onAddRoot, onPickRoo
 const BranchCell = ({ t, repo, isBusy, onChange }: { t: Texts; repo: RepoConf; isBusy: boolean; onChange: Change }) => {
   const [draft, setDraft] = useState<string | null>(null)
   const isInvalid = draft !== null && withManualBranch(repo, draft) === null
-  const save = (e: FormEvent) => {
+  // Le champ ne se ferme qu'une fois la branche enregistrée : refusée, la saisie reste. La comparaison avec la branche
+  // détectée se fait sur la config relue au moment d'écrire.
+  const save = async (e: FormEvent) => {
     e.preventDefault()
-    if (draft === null) return
-    const next = withManualBranch(repo, draft)
-    if (!next) return
-    onChange(`Branche de ${repo.name}`, c => updateRepo(c, repo.path, r => ({ ...r, manualBranch: next.manualBranch })))
-    setDraft(null)
+    if (draft === null || isInvalid) return
+    const isSaved = await onChange(`Branche de ${repo.name}`, c => updateRepo(c, repo.path, r => withManualBranch(r, draft) ?? r))
+    if (isSaved) setDraft(null)
   }
   if (draft === null)
     return (

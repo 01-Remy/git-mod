@@ -153,7 +153,13 @@ export const App = () => {
     }
   }
 
-  const change = (label: string, fn: (c: AppConfig) => AppConfig) => void saving(label, () => updateConfig(fn))
+  const change = async (label: string, fn: (c: AppConfig) => AppConfig) => (await saving(label, () => updateConfig(fn))) !== null
+
+  // Changer de racine efface le message des réglages, qui portait sur la précédente.
+  const pickRoot = (path: string | null) => {
+    setRoot(path)
+    setNotice(null)
+  }
 
   // Scan d'une racine (ajoutée si besoin) : les réglages connus de ses dépôts sont gardés. Sous le verrou du début à
   // la fin, comme « git-mod scan ». `isTracked` faux : les dépôts nouveaux arrivent non suivis.
@@ -214,7 +220,7 @@ export const App = () => {
     <div className="layout">
       <nav className="side" aria-label="Racines">
         <div className="label">Racines</div>
-        <button type="button" className={root === null ? 'root on' : 'root'} aria-current={root === null} disabled={!!busy} onClick={() => setRoot(null)}>
+        <button type="button" className={root === null ? 'root on' : 'root'} aria-current={root === null} disabled={!!busy} onClick={() => pickRoot(null)}>
           <span className="mono">Toutes les racines</span>
           <span className="count">
             {trackedRepos(config).length} suivis · {total} dépôts
@@ -227,7 +233,7 @@ export const App = () => {
             className={root === r.path ? 'root on' : 'root'}
             aria-current={root === r.path}
             disabled={!!busy}
-            onClick={() => setRoot(r.path)}
+            onClick={() => pickRoot(r.path)}
           >
             <span className="mono">{r.path}</span>
             <span className="count">
@@ -274,8 +280,8 @@ export const App = () => {
             onScan={path => void scan(path)}
             onAddRoot={() => setPending({ kind: 'addRoot' })}
             onRemoveRoot={path => setPending({ kind: 'removeRoot', path })}
-            onPickRoot={setRoot}
-            onBack={() => setRoot(null)}
+            onPickRoot={pickRoot}
+            onBack={() => pickRoot(null)}
           />
         </main>
       ) : (

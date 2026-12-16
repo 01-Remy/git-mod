@@ -388,6 +388,9 @@ describe('scan et réglages', () => {
 
   test('refuse un chemin relatif ou absent sans rien rendre à enregistrer', async () => {
     assert.deepEqual(await scanRepos(ctx, 'www', []), { message: ctx.t.rootInvalid })
+    // Trop large : refusé avant tout parcours du disque.
+    assert.deepEqual(await scanRepos(ctx, '/', []), { message: ctx.t.rootTooBroad('/') })
+    assert.deepEqual(await scanRepos(ctx, '/home/', []), { message: ctx.t.rootTooBroad('/home') })
     const missing = join(c.dir, 'absent')
     assert.deepEqual(await scanRepos(ctx, missing, []), { message: ctx.t.rootMissing(missing) })
   })

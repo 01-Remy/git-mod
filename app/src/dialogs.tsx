@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
 import type { Texts } from '../../core/i18n'
+import { isRootTooBroad, normalizeRoot } from '../../core/scan'
 import type { Cleanup, Row } from '../../types'
 
 // Fenêtre modale native : Échap ou « Annuler » la ferment sans rien faire.
@@ -132,7 +133,9 @@ export const AddRootDialog = ({
   const [path, setPath] = useState('')
   const [isTracked, setTracked] = useState(true)
   const value = path.trim()
-  const isValid = value.startsWith('/')
+  const isAbsolute = value.startsWith('/')
+  const isTooBroad = isAbsolute && isRootTooBroad(value)
+  const isValid = isAbsolute && !isTooBroad
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (isValid) onConfirm(value, isTracked)
@@ -153,7 +156,8 @@ export const AddRootDialog = ({
           aria-invalid={!!value && !isValid}
           onChange={e => setPath(e.target.value)}
         />
-        {value && !isValid && <p className="error small">{t.rootInvalid}</p>}
+        {value && !isAbsolute && <p className="error small">{t.rootInvalid}</p>}
+        {isTooBroad && <p className="error small">{t.rootTooBroad(normalizeRoot(value) || '/')}</p>}
         <label className="check">
           <input type="checkbox" checked={isTracked} onChange={e => setTracked(e.target.checked)} />
           Suivre les dépôts trouvés
