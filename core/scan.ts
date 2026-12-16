@@ -4,7 +4,19 @@ import type { Ctx } from './env'
 import { git, netGit } from './repo'
 import { BRANCH_NAME, lines, mapLimit } from './util'
 
-export const normalizeRoot = (value: string) => value.trim().replace(/\/+$/, '')
+// Chemin de racine sans « / » final ; un chemin absolu est aussi résolu (« . », « .. », « // »), pour que la règle
+// ci-dessous juge le dossier réellement parcouru (« /home/.. » est « / »). « / » lui-même devient « ». Pas de
+// node:path : le cœur tourne aussi dans le mod Claude Code, sans Node.
+export const normalizeRoot = (value: string) => {
+  const raw = value.trim()
+  if (!raw.startsWith('/')) return raw.replace(/\/+$/, '')
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  return parts.length ? `/${parts.join('/')}` : ''
+}
 
 // « / » ou un dossier de premier niveau (/home, /var…) : le scan parcourrait une grande partie du disque, en
 // interrogeant le serveur de chaque dépôt trouvé et en gardant le verrou pendant tout ce temps.

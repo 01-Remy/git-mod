@@ -12,7 +12,7 @@ import * as actions from '../core/actions'
 import { NOT_RUN, SSH, TIMED_OUT, isNetworkFailure } from '../core/repo'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
-import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
+import { isRootTooBroad, keepSettings, normalizeRoot, scanRepos, withManualBranch } from '../core/scan'
 import { addRoot, parseAppConfig, removeRoot, trackedRepos, updateRepo, withScan } from '../core/roots'
 
 const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-core-'))
@@ -391,6 +391,9 @@ describe('scan et réglages', () => {
     // Trop large : refusé avant tout parcours du disque.
     assert.deepEqual(await scanRepos(ctx, '/', []), { message: ctx.t.rootTooBroad('/') })
     assert.deepEqual(await scanRepos(ctx, '/home/', []), { message: ctx.t.rootTooBroad('/home') })
+    // « .. » est résolu : il ne permet pas de contourner la règle.
+    assert.deepEqual(await scanRepos(ctx, '/home/remy/../..', []), { message: ctx.t.rootTooBroad('/') })
+    assert.deepEqual(await scanRepos(ctx, '/var/www/..', []), { message: ctx.t.rootTooBroad('/var') })
     const missing = join(c.dir, 'absent')
     assert.deepEqual(await scanRepos(ctx, missing, []), { message: ctx.t.rootMissing(missing) })
   })
@@ -460,5 +463,21 @@ describe('app', () => {
   test('la commande ssh du cœur est celle que l\'app accepte', () => {
     const guard = readFileSync(new URL('../app/src-tauri/src/guard.rs', import.meta.url), 'utf8')
     assert.ok(guard.includes(`pub const SSH: &str = "${SSH}";`), 'SSH différent dans core/repo.ts et app/src-tauri/src/guard.rs')
+  })
+})
+
+describe('racine', () => {
+  test('normalisation : « . », « .. » et « / » en trop résolus, chemin relatif laissé tel quel', () => {
+    assert.equal(normalizeRoot(' /var/www/ '), '/var/www')
+    assert.equal(normalizeRoot('/var//www/./'), '/var/www')
+    assert.equal(normalizeRoot('/var/www/x/..'), '/var/www')
+    assert.equal(normalizeRoot('/..'), '')
+    assert.equal(normalizeRoot('/'), '')
+    assert.equal(normalizeRoot('www/'), 'www')
+  })
+
+  test('trop large : « / » et un seul niveau ; deux niveaux ou plus acceptés', () => {
+    for (const root of ['/', '/home', '/var/', '/home/..', '/var/www/../..']) assert.equal(isRootTooBroad(root), true, root)
+    for (const root of ['/var/www', '/home/remy/dev', '/var/www/./', '/home/remy/dev/x/..']) assert.equal(isRootTooBroad(root), false, root)
   })
 })
