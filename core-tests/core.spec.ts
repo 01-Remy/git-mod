@@ -14,6 +14,7 @@ import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
 import { isRootTooBroad, keepSettings, normalizeRoot, scanRepos, withManualBranch } from '../core/scan'
 import { addRoot, parseAppConfig, removeRoot, trackedRepos, updateRepo, withScan } from '../core/roots'
+import { filterHelp, helpSections } from '../app/src/helpContent'
 
 const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-core-'))
 
@@ -483,6 +484,16 @@ describe('app', () => {
   test('la commande ssh du cœur est celle que l\'app accepte', () => {
     const guard = readFileSync(new URL('../app/src-tauri/src/guard.rs', import.meta.url), 'utf8')
     assert.ok(guard.includes(`pub const SSH: &str = "${SSH}";`), 'SSH différent dans core/repo.ts et app/src-tauri/src/guard.rs')
+  })
+
+  test('la recherche de l\'aide ignore majuscules et accents, et retire les sections vides', () => {
+    const sections = helpSections(texts('fr'))
+    const names = (query: string) => filterHelp(sections, query).flatMap(s => s.entries.map(e => e.name))
+    assert.ok(names('FUSION').includes('Branches fusionnées'))
+    assert.ok(names('etat').includes('État des dépôts'))
+    assert.deepEqual(filterHelp(sections, '  '), sections)
+    assert.deepEqual(filterHelp(sections, 'introuvable-xyz'), [])
+    assert.deepEqual(filterHelp(sections, 'Ne rien suivre').map(s => s.title), ['Réglages'])
   })
 })
 

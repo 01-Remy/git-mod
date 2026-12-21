@@ -16,6 +16,7 @@ import type { Cleanup, Row } from '../../types'
 import { AddRootDialog, AlignDialog, MergedDialog, RemoveRootDialog } from './dialogs'
 import { configPath, exists, loadConfig, loadOrEmpty, run, saveConfig, updateConfig, withLock } from './host'
 import type { Busy } from './host'
+import { Help } from './Help'
 import { Settings } from './Settings'
 
 type Loaded = { config: AppConfig } | { error: string } | null
@@ -46,6 +47,8 @@ export const App = () => {
   const [branch, setBranch] = useState('')
   const [onlyToCheck, setOnlyToCheck] = useState(false)
   const [view, setView] = useState<'actions' | 'settings'>('actions')
+  // L'aide se superpose à l'écran en cours, actions ou réglages, qu'on retrouve en la fermant.
+  const [isHelpShown, setHelpShown] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
   const [configFile, setConfigFile] = useState('')
 
@@ -159,6 +162,7 @@ export const App = () => {
   const pickRoot = (path: string | null) => {
     setRoot(path)
     setNotice(null)
+    setHelpShown(false)
   }
 
   // Scan d'une racine (ajoutée si besoin) : les réglages connus de ses dépôts sont gardés. Sous le verrou du début à
@@ -189,6 +193,7 @@ export const App = () => {
   const addRoot = async (path: string, isTracked: boolean) => {
     setPending(null)
     setView('settings')
+    setHelpShown(false)
     const next = await scan(path, isTracked)
     const added = next && findRoot(next, path)
     if (added) setRoot(added.path)
@@ -214,6 +219,14 @@ export const App = () => {
     <button type="button" className={className} disabled={disabled} onClick={onClick}>
       {busy === label ? t.running : label}
     </button>
+  )
+
+  const topbar = (
+    <div className="topbar">
+      <button type="button" className="help-toggle" aria-pressed={isHelpShown} onClick={() => setHelpShown(!isHelpShown)}>
+        Aide
+      </button>
+    </div>
   )
 
   return (
@@ -251,6 +264,7 @@ export const App = () => {
           aria-pressed={view === 'settings'}
           onClick={() => {
             setNotice(null)
+            setHelpShown(false)
             setView(view === 'settings' ? 'actions' : 'settings')
           }}
         >
@@ -258,8 +272,14 @@ export const App = () => {
         </button>
       </nav>
 
-      {view === 'settings' ? (
+      {isHelpShown ? (
         <main className="main">
+          {topbar}
+          <Help t={t} onClose={() => setHelpShown(false)} />
+        </main>
+      ) : view === 'settings' ? (
+        <main className="main">
+          {topbar}
           {busy && (
             <p className="banner" aria-live="polite">
               <strong>{busy}</strong> <span>{t.running}</span>
@@ -286,6 +306,7 @@ export const App = () => {
         </main>
       ) : (
       <main className="main">
+        {topbar}
         <header>
           <h1>{root ?? 'Toutes les racines'}</h1>
           <p className="muted">

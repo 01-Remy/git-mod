@@ -7,7 +7,8 @@ button { font: inherit; cursor: pointer; }
 .pad { padding: 24px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .layout { display: flex; min-height: 100vh; }
-.side { flex: 0 0 232px; background: #f7f8fa; border-right: 1px solid #e1e5e9; padding: 18px 14px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+/* Hauteur de la fenêtre, fixe au défilement : le bouton du bas reste visible quelle que soit la longueur de la page. */
+.side { flex: 0 0 232px; position: sticky; top: 0; height: 100vh; overflow-y: auto; background: #f7f8fa; border-right: 1px solid #e1e5e9; padding: 18px 14px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
 .label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #5a626c; padding: 0 8px 6px; }
 .root { text-align: left; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 9px 10px; display: flex; flex-direction: column; gap: 2px; }
 .root .mono { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
@@ -66,6 +67,7 @@ legend { padding: 0 4px; font-weight: 600; font-size: 13px; }
 
 /* Barre latérale : ajout de racine, bascule Actions / Réglages */
 .side .grow { flex: 1; }
+.side > :not(.grow) { flex-shrink: 0; }
 .add-root { margin-top: 6px; border: 1px dashed #aeb5bd; border-radius: 7px; padding: 9px 10px; background: transparent; color: #0b5d63; font-weight: 500; text-align: left; }
 .nav-link { border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 9px 10px; text-align: left; font-weight: 500; }
 .nav-link[aria-pressed="true"] { border-color: #c3c9d0; background: #fff; }
@@ -102,3 +104,18 @@ dialog .field { width: 100%; }
 dialog .check input { accent-color: #0b5d63; }
 .back { align-self: flex-start; border: 0; background: none; padding: 4px 0; margin-bottom: -8px; color: #0b5d63; font: inherit; font-weight: 500; cursor: pointer; }
 .back:hover { text-decoration: underline; }
+
+/* Aide : bouton en haut à droite de chaque écran, liste filtrable */
+/* Fixe au défilement, comme la barre de gauche ; seule la place du bouton capte les clics. */
+.topbar { position: sticky; top: 12px; z-index: 1; display: flex; justify-content: flex-end; margin-bottom: -10px; pointer-events: none; }
+.help-toggle { pointer-events: auto; height: 32px; padding: 0 14px; border: 1px solid #c3c9d0; border-radius: 7px; background: #fff; font-weight: 500; box-shadow: 0 1px 3px rgb(21 24 29 / .12); }
+.help-toggle[aria-pressed="true"] { border-color: #0b5d63; background: #e4f0f0; color: #0b4a4f; }
+.help-search { width: 100%; max-width: 520px; height: 38px; }
+.help-list { margin: 0; display: flex; flex-direction: column; }
+.help-entry { padding: 10px 0; border-top: 1px solid #e9ecef; }
+.help-entry:first-child { border-top: 0; padding-top: 4px; }
+.help-entry dt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-weight: 600; font-size: 13px; }
+.help-entry dd { margin: 4px 0 0; font-size: 13px; }
+.tag { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 10px; background: #eef0f3; color: #4a525c; }
+.tag.repos { background: #fdf3ea; color: #9a3a06; }
+.tag.config { background: #e4f0f0; color: #0b4a4f; }
