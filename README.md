@@ -52,23 +52,29 @@ et aucune dépendance à installer. Pour l'avoir dans le PATH :
 ln -s ~/dev/git-mod/bin/git-mod ~/.local/bin/git-mod
 ```
 
-Sa config est un fichier à part, `~/.config/git-mod/config.json` (`git-mod config` affiche le chemin). Pour démarrer,
-reprendre celle du mod Claude Code, ou scanner un dossier :
+Sa config est un fichier à part, `~/.config/git-mod/config.json` (`git-mod config` affiche le chemin), qui peut
+contenir plusieurs racines. Pour démarrer, reprendre celle du mod Claude Code, ou ajouter une racine :
 
 ```bash
 git-mod import
 ```
 
 ```bash
-git-mod scan /var/www
+git-mod roots add /var/www
 ```
 
+Racines : `roots` les liste, `roots add <dossier>` en ajoute une et la scanne, `roots remove <dossier>` la retire de la
+config (rien n'est supprimé sur le disque). `scan` sans dossier rescanne toutes les racines. Par défaut, les actions
+portent sur les dépôts suivis de toutes les racines ; `--root <dossier>` (ou `-r`) les limite à une racine. Une
+config à une seule racine, écrite par une version précédente, est reprise telle quelle et réécrite au nouveau format
+au prochain enregistrement.
+
 Commandes : `status` (par défaut), `defaults`, `pull`, `switch <branche>`, `merged [--delete]`, `align`, `scan`,
-`repos`, `import`, `config`. `git-mod --help` les détaille. La suppression des branches fusionnées et l'alignement
-demandent une confirmation (`--yes` pour s'en passer dans un script). Une seule action qui modifie les dépôts tourne à
-la fois, même depuis deux terminaux. Code de sortie : 0 si tout est en ordre, 1 si un dépôt est à vérifier, 2 en cas
-d'erreur d'usage. Les réglages par dépôt (inclus, modifs gardées, branche corrigée) se changent dans le fichier de
-config ; les deux configs (mod et commande) sont indépendantes après l'import.
+`roots`, `repos`, `import`, `config`. `git-mod --help` les détaille. La suppression des branches fusionnées et
+l'alignement demandent une confirmation (`--yes` pour s'en passer dans un script). Une seule action qui modifie les
+dépôts tourne à la fois, même depuis deux terminaux. Code de sortie : 0 si tout est en ordre, 1 si un dépôt est à
+vérifier, 2 en cas d'erreur d'usage. Les réglages par dépôt (suivi, modifs gardées, branche corrigée) se changent dans
+le fichier de config ; les deux configs (mod et commande) sont indépendantes après l'import.
 
 ## Développement
 

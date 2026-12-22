@@ -1,0 +1,121 @@
+/* Direction A des maquettes : fond clair, un seul accent bleu-vert, orange pour « à vérifier ». */
+:root { font: 14px/1.45 Inter, system-ui, sans-serif; color: #15181d; background: #fff; }
+body { margin: 0; }
+button { font: inherit; cursor: pointer; }
+.mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.muted { color: #5a626c; }
+.pad { padding: 24px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.layout { display: flex; min-height: 100vh; }
+/* Hauteur de la fenêtre, fixe au défilement : le bouton du bas reste visible quelle que soit la longueur de la page. */
+.side { flex: 0 0 232px; position: sticky; top: 0; height: 100vh; overflow-y: auto; background: #f7f8fa; border-right: 1px solid #e1e5e9; padding: 18px 14px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+.label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #5a626c; padding: 0 8px 6px; }
+.root { text-align: left; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 9px 10px; display: flex; flex-direction: column; gap: 2px; }
+.root .mono { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.root .count { font-size: 12px; color: #5a626c; }
+.root.on { border-color: #0b5d63; background: #e4f0f0; }
+.hint { font-size: 12px; color: #5a626c; padding: 0 8px; }
+.main { flex: 1; min-width: 0; padding: 22px 26px; display: flex; flex-direction: column; gap: 16px; }
+h1 { margin: 0; font-size: 22px; }
+header p { margin: 4px 0 0; font-size: 13px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.toolbar button { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #c3c9d0; background: #fff; font-weight: 500; }
+.toolbar .primary { border-color: #0b5d63; background: #0b5d63; color: #fff; font-weight: 600; }
+.toolbar button:disabled { opacity: .55; cursor: default; }
+.banner { margin: 0; padding: 10px 14px; background: #f2f8f8; border: 1px solid #c9e0e0; border-radius: 8px; }
+.table { overflow-x: auto; border: 1px solid #e1e5e9; border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { background: #f7f8fa; text-align: left; color: #4a525c; font-weight: 600; padding: 9px 12px; }
+td { padding: 9px 12px; border-top: 1px solid #e9ecef; }
+td.ok { color: #0b5d63; font-weight: 700; }
+td.ko { color: #b54708; font-weight: 700; }
+
+/* Actions */
+.switch { display: flex; gap: 6px; flex: 1 1 280px; min-width: 240px; }
+.switch input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; border: 1px solid #c3c9d0; border-radius: 7px; font-size: 13px; }
+.switch input[aria-invalid="true"] { border-color: #b54708; }
+.switch button { height: 36px; padding: 0 12px; border-radius: 7px; border: 1px solid #c3c9d0; background: #fff; font-weight: 500; }
+.switch button:disabled { opacity: .55; cursor: default; }
+.error { color: #9a3a06; margin: -8px 0 0; }
+.small { font-size: 12px; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.banner.warn { background: #fdf3ea; border-color: #f0c9a6; }
+.banner .grow { flex: 1; }
+.pills { display: flex; gap: 4px; }
+.pills button { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid #c3c9d0; background: #fff; font-size: 13px; }
+.pills button[aria-pressed="true"] { border-color: #15181d; background: #15181d; color: #fff; font-weight: 600; }
+.pills button:disabled { opacity: .5; cursor: default; }
+button.danger { height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid #b54708; background: #b54708; color: #fff; font-weight: 600; }
+button.danger:disabled { opacity: .5; cursor: default; }
+.foot { margin: auto 0 0; }
+
+/* Confirmations */
+dialog { border: 0; border-radius: 10px; padding: 22px; width: min(520px, 92vw); max-height: 85vh; overflow: auto; box-sizing: border-box; color: #15181d; }
+dialog::backdrop { background: rgb(21 24 29 / .45); }
+dialog h2 { margin: 0 0 10px; font-size: 17px; }
+dialog p { margin: 0 0 12px; font-size: 13px; }
+dialog .warn { padding: 10px 12px; background: #fdf3ea; border-radius: 7px; color: #5a3a1e; }
+.groups { display: flex; flex-direction: column; gap: 10px; }
+fieldset { border: 1px solid #e1e5e9; border-radius: 8px; padding: 8px 12px 10px; margin: 0; }
+legend { padding: 0 4px; font-weight: 600; font-size: 13px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: #b54708; }
+.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.actions button { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #c3c9d0; background: #fff; }
+.actions button.danger { height: 36px; border-color: #b54708; background: #b54708; color: #fff; }
+
+/* Barre latérale : ajout de racine, bascule Actions / Réglages */
+.side .grow { flex: 1; }
+.side > :not(.grow) { flex-shrink: 0; }
+.add-root { margin-top: 6px; border: 1px dashed #aeb5bd; border-radius: 7px; padding: 9px 10px; background: transparent; color: #0b5d63; font-weight: 500; text-align: left; }
+.nav-link { border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 9px 10px; text-align: left; font-weight: 500; }
+.nav-link[aria-pressed="true"] { border-color: #c3c9d0; background: #fff; }
+.side button:disabled { opacity: .55; cursor: default; }
+
+/* Réglages */
+.split { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 20px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row .grow { flex: 1 1 240px; }
+.row button, .panel button, .branch-edit button { height: 34px; padding: 0 12px; border: 1px solid #c3c9d0; border-radius: 7px; background: #fff; }
+button.primary { border-color: #0b5d63 !important; background: #0b5d63 !important; color: #fff; font-weight: 600; }
+button.danger-outline { border-color: #b54708 !important; color: #9a3a06; font-weight: 600; }
+.row button:disabled, .panel button:disabled, .branch-edit button:disabled, .actions button:disabled { opacity: .55; cursor: default; }
+.panel { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #e1e5e9; border-radius: 8px; }
+.panel h2 { margin: 0; font-size: 15px; }
+.field { height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #c3c9d0; border-radius: 7px; background: #fff; font: inherit; font-size: 13px; }
+.field.narrow { width: 200px; }
+.field[aria-invalid="true"], .branch-edit input[aria-invalid="true"] { border-color: #b54708; }
+.field-label { font-size: 13px; font-weight: 500; }
+.root-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.link { border: 0; background: none; padding: 0; color: #0b5d63; text-decoration: underline; cursor: pointer; font: inherit; }
+span.link { cursor: inherit; }
+.branch { display: flex; gap: 8px; align-items: baseline; border: 0; background: none; padding: 0; text-align: left; font: inherit; }
+.branch:disabled { cursor: default; }
+.branch-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.branch-edit input { width: 170px; height: 30px; box-sizing: border-box; padding: 0 8px; border: 1px solid #0b5d63; border-radius: 6px; font-size: 13px; }
+.branch-edit button { height: 30px; }
+.warn-text { color: #9a3a06; }
+tr.off td { color: #6b737c; }
+input.big { width: 18px; height: 18px; margin: 0; accent-color: #0b5d63; }
+.info { padding: 10px 12px; background: #e4f0f0; border-radius: 7px; color: #0b4a4f; }
+dialog form { display: flex; flex-direction: column; gap: 8px; }
+dialog .field { width: 100%; }
+dialog .check input { accent-color: #0b5d63; }
+.back { align-self: flex-start; border: 0; background: none; padding: 4px 0; margin-bottom: -8px; color: #0b5d63; font: inherit; font-weight: 500; cursor: pointer; }
+.back:hover { text-decoration: underline; }
+
+/* Aide : bouton en haut à droite de chaque écran, liste filtrable */
+/* Fixe au défilement, comme la barre de gauche ; seule la place du bouton capte les clics. */
+.topbar { position: sticky; top: 12px; z-index: 1; display: flex; justify-content: flex-end; margin-bottom: -10px; pointer-events: none; }
+.help-toggle { pointer-events: auto; height: 32px; padding: 0 14px; border: 1px solid #c3c9d0; border-radius: 7px; background: #fff; font-weight: 500; box-shadow: 0 1px 3px rgb(21 24 29 / .12); }
+.help-toggle[aria-pressed="true"] { border-color: #0b5d63; background: #e4f0f0; color: #0b4a4f; }
+.help-search { width: 100%; max-width: 520px; height: 38px; }
+.help-list { margin: 0; display: flex; flex-direction: column; }
+.help-entry { padding: 10px 0; border-top: 1px solid #e9ecef; }
+.help-entry:first-child { border-top: 0; padding-top: 4px; }
+.help-entry dt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-weight: 600; font-size: 13px; }
+.help-entry dd { margin: 4px 0 0; font-size: 13px; }
+.tag { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 10px; background: #eef0f3; color: #4a525c; }
+.tag.repos { background: #fdf3ea; color: #9a3a06; }
+.tag.config { background: #e4f0f0; color: #0b4a4f; }

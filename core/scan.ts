@@ -4,7 +4,23 @@ import type { Ctx } from './env'
 import { git, netGit } from './repo'
 import { BRANCH_NAME, lines, mapLimit } from './util'
 
-export const normalizeRoot = (value: string) => value.trim().replace(/\/+$/, '')
+// Chemin de racine sans « / » final ; un chemin absolu est aussi résolu (« . », « .. », « // »), pour que la règle
+// ci-dessous juge le dossier réellement parcouru (« /home/.. » est « / »). « / » lui-même devient « ». Pas de
+// node:path : le cœur tourne aussi dans le mod Claude Code, sans Node.
+export const normalizeRoot = (value: string) => {
+  const raw = value.trim()
+  if (!raw.startsWith('/')) return raw.replace(/\/+$/, '')
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  return parts.length ? `/${parts.join('/')}` : ''
+}
+
+// « / » ou un dossier de premier niveau (/home, /var…) : le scan parcourrait une grande partie du disque, en
+// interrogeant le serveur de chaque dépôt trouvé et en gardant le verrou pendant tout ce temps.
+export const isRootTooBroad = (root: string) => normalizeRoot(root).split('/').filter(Boolean).length < 2
 
 // Dépôts git sous `root`, à tous les niveaux, sans descendre dans un dépôt déjà trouvé.
 export const findRepos = async (ctx: Ctx, root: string) => {
@@ -63,8 +79,9 @@ export const keepSettings = (found: RepoConf[], known: RepoConf[]): RepoConf[] =
 // L'hôte doit réappliquer keepSettings avec sa liste du moment quand il enregistre, le scan pouvant durer.
 export const scanRepos = async (ctx: Ctx, rootInput: string, known: RepoConf[]): Promise<ScanResult> => {
   const { t } = ctx
+  if (!rootInput.trim().startsWith('/')) return { message: t.rootInvalid }
   const root = normalizeRoot(rootInput)
-  if (!root.startsWith('/')) return { message: t.rootInvalid }
+  if (isRootTooBroad(root)) return { message: t.rootTooBroad(root || '/') }
   if (!(await ctx.exists(root))) return { message: t.rootMissing(root) }
   const paths = await findRepos(ctx, root)
   // Une requête à la fois : en parallèle, le serveur git en refuse une partie.

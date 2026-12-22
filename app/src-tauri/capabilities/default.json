@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Fenêtre principale : rien d'autre que les fonctions de base de la fenêtre. Les commandes git, la config et le verrou passent par les commandes Rust de l'app (src/main.rs), qui vérifient chaque commande.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

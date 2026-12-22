@@ -9,10 +9,12 @@ import assert from 'node:assert/strict'
 
 import type { RepoConf } from '../types'
 import * as actions from '../core/actions'
-import { NOT_RUN, TIMED_OUT, isNetworkFailure } from '../core/repo'
+import { NOT_RUN, SSH, TIMED_OUT, isNetworkFailure } from '../core/repo'
 import type { Ctx, RunResult } from '../core/env'
 import { texts } from '../core/i18n'
-import { keepSettings, scanRepos, withManualBranch } from '../core/scan'
+import { isRootTooBroad, keepSettings, normalizeRoot, scanRepos, withManualBranch } from '../core/scan'
+import { addRoot, parseAppConfig, removeRoot, trackedRepos, updateRepo, withScan } from '../core/roots'
+import { filterHelp, helpSections } from '../app/src/helpContent'
 
 const sandbox = mkdtempSync(join(tmpdir(), 'git-mod-core-'))
 
@@ -397,6 +399,12 @@ describe('scan et réglages', () => {
 
   test('refuse un chemin relatif ou absent sans rien rendre à enregistrer', async () => {
     assert.deepEqual(await scanRepos(ctx, 'www', []), { message: ctx.t.rootInvalid })
+    // Trop large : refusé avant tout parcours du disque.
+    assert.deepEqual(await scanRepos(ctx, '/', []), { message: ctx.t.rootTooBroad('/') })
+    assert.deepEqual(await scanRepos(ctx, '/home/', []), { message: ctx.t.rootTooBroad('/home') })
+    // « .. » est résolu : il ne permet pas de contourner la règle.
+    assert.deepEqual(await scanRepos(ctx, '/home/remy/../..', []), { message: ctx.t.rootTooBroad('/') })
+    assert.deepEqual(await scanRepos(ctx, '/var/www/..', []), { message: ctx.t.rootTooBroad('/var') })
     const missing = join(c.dir, 'absent')
     assert.deepEqual(await scanRepos(ctx, missing, []), { message: ctx.t.rootMissing(missing) })
   })
@@ -406,5 +414,101 @@ describe('scan et réglages', () => {
     assert.equal(withManualBranch(c.repo, 'main')?.manualBranch, '')
     assert.equal(withManualBranch(c.repo, '')?.manualBranch, '')
     assert.equal(withManualBranch(c.repo, 'a..b'), null)
+  })
+})
+
+describe('config à plusieurs racines', () => {
+  const repo = (path: string, over: Partial<RepoConf> = {}): RepoConf => ({
+    path, name: path.split('/').at(-1) ?? path, isIncluded: true, keepsLocal: false, detectedBranch: 'main', detectSource: 'server', manualBranch: '', ...over,
+  })
+
+  test('une ancienne config à une racine devient une config à une racine', () => {
+    const conf = parseAppConfig({ root: '/var/www/', lang: 'en', repos: [repo('/var/www/a')], scannedAt: 'hier' })
+    assert.deepEqual(conf, { version: 2, lang: 'en', roots: [{ path: '/var/www', scannedAt: 'hier', repos: [repo('/var/www/a')] }] })
+    // Sans dépôt, la racine notée reste (à rescanner) ; sans racine ni dépôt, rien.
+    assert.deepEqual(parseAppConfig({ root: '/var/www', repos: [] }).roots, [{ path: '/var/www', scannedAt: '', repos: [] }])
+    assert.deepEqual(parseAppConfig({ repos: [] }).roots, [])
+    // Ni roots ni repos : pas une config git-mod. Version plus récente : refusée plutôt que dégradée.
+    assert.throws(() => parseAppConfig({ autre: 1 }))
+    assert.throws(() => parseAppConfig({ version: 3, roots: [] }))
+  })
+
+  test('racines relatives ou en double écartées, dépôts mal formés ignorés', () => {
+    const conf = parseAppConfig({ roots: [{ path: '/a/', repos: [repo('/a/x'), { path: 1 }] }, { path: '/a' }, { path: 'rel' }] })
+    assert.equal(conf.roots.length, 1)
+    assert.equal(conf.roots[0]?.repos.length, 1)
+  })
+
+  test('racines et dépôts notés avec « . » ou « .. » résolus, racine vide écartée', () => {
+    const conf = parseAppConfig({ roots: [
+      { path: '/var/www/.', repos: [repo('/var/www/./x', { isIncluded: false }), repo('/..')] },
+      { path: '/var/www' },
+      { path: '/home/..', repos: [repo('/home/../y')] },
+    ] })
+    assert.deepEqual(conf.roots.map(r => r.path), ['/var/www'])
+    assert.deepEqual(conf.roots[0]?.repos, [repo('/var/www/x', { name: 'x', isIncluded: false })])
+  })
+
+  test('ajout, scan qui garde les réglages, retrait', () => {
+    let conf = addRoot(parseAppConfig({ roots: [] }), '/dev/')
+    assert.deepEqual(conf.roots.map(r => r.path), ['/dev'])
+    assert.equal(addRoot(conf, '/dev'), conf)
+    conf = withScan(conf, '/dev', [repo('/dev/x')], 't1')
+    conf = updateRepo(conf, '/dev/x', r => ({ ...r, isIncluded: false, keepsLocal: true }))
+    conf = withScan(conf, '/dev', [repo('/dev/x'), repo('/dev/y')], 't2')
+    const root = conf.roots[0]
+    assert.equal(root?.scannedAt, 't2')
+    assert.deepEqual(root?.repos.map(r => [r.path, r.isIncluded, r.keepsLocal]), [['/dev/x', false, true], ['/dev/y', true, false]])
+    // withScan ajoute une racine inconnue.
+    assert.equal(withScan(conf, '/autre', [], 't3').roots.length, 2)
+    assert.deepEqual(removeRoot(conf, '/dev/').roots, [])
+  })
+
+  test('dépôts suivis : par racine ou tous, sans doublon entre racines imbriquées', () => {
+    const conf = parseAppConfig({
+      roots: [
+        { path: '/var/www', repos: [repo('/var/www/a'), repo('/var/www/wp/t'), repo('/var/www/off', { isIncluded: false })] },
+        { path: '/var/www/wp', repos: [repo('/var/www/wp/t', { keepsLocal: true })] },
+        { path: '/dev', repos: [repo('/dev/x')] },
+      ],
+    })
+    assert.deepEqual(trackedRepos(conf).map(r => r.path), ['/var/www/a', '/var/www/wp/t', '/dev/x'])
+    // Les réglages de la première racine l'emportent.
+    assert.equal(trackedRepos(conf).find(r => r.path === '/var/www/wp/t')?.keepsLocal, false)
+    assert.deepEqual(trackedRepos(conf, '/dev/').map(r => r.path), ['/dev/x'])
+    assert.deepEqual(trackedRepos(conf, '/nulle-part'), [])
+  })
+})
+
+describe('app', () => {
+  test('la commande ssh du cœur est celle que l\'app accepte', () => {
+    const guard = readFileSync(new URL('../app/src-tauri/src/guard.rs', import.meta.url), 'utf8')
+    assert.ok(guard.includes(`pub const SSH: &str = "${SSH}";`), 'SSH différent dans core/repo.ts et app/src-tauri/src/guard.rs')
+  })
+
+  test('la recherche de l\'aide ignore majuscules et accents, et retire les sections vides', () => {
+    const sections = helpSections(texts('fr'))
+    const names = (query: string) => filterHelp(sections, query).flatMap(s => s.entries.map(e => e.name))
+    assert.ok(names('FUSION').includes('Branches fusionnées'))
+    assert.ok(names('etat').includes('État des dépôts'))
+    assert.deepEqual(filterHelp(sections, '  '), sections)
+    assert.deepEqual(filterHelp(sections, 'introuvable-xyz'), [])
+    assert.deepEqual(filterHelp(sections, 'Ne rien suivre').map(s => s.title), ['Réglages'])
+  })
+})
+
+describe('racine', () => {
+  test('normalisation : « . », « .. » et « / » en trop résolus, chemin relatif laissé tel quel', () => {
+    assert.equal(normalizeRoot(' /var/www/ '), '/var/www')
+    assert.equal(normalizeRoot('/var//www/./'), '/var/www')
+    assert.equal(normalizeRoot('/var/www/x/..'), '/var/www')
+    assert.equal(normalizeRoot('/..'), '')
+    assert.equal(normalizeRoot('/'), '')
+    assert.equal(normalizeRoot('www/'), 'www')
+  })
+
+  test('trop large : « / » et un seul niveau ; deux niveaux ou plus acceptés', () => {
+    for (const root of ['/', '/home', '/var/', '/home/..', '/var/www/../..']) assert.equal(isRootTooBroad(root), true, root)
+    for (const root of ['/var/www', '/home/remy/dev', '/var/www/./', '/home/remy/dev/x/..']) assert.equal(isRootTooBroad(root), false, root)
   })
 })

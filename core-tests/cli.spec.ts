@@ -89,7 +89,7 @@ describe('commande en ligne', () => {
     const res = await gitMod('import')
     assert.equal(res.code, 0, res.err)
     assert.match(res.out, /1 dépôt\(s\) repris/)
-    assert.equal(JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8')).repos[0].path, work)
+    assert.equal(JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8')).roots[0].repos[0].path, work)
     const again = await gitMod('import')
     assert.equal(again.code, 1)
     assert.match(again.err, /--yes/)
@@ -181,12 +181,76 @@ describe('commande en ligne', () => {
     // L'ancien fichier est gardé à côté, pour retrouver ses réglages.
     assert.match(rebuilt.out, /copiée dans .*config\.json\.bak/)
     assert.equal(readFileSync(`${env.GIT_MOD_CONFIG}.bak`, 'utf8'), '{ "repos": [')
-    assert.equal(JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8')).repos[0].path, work)
+    assert.equal(JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8')).roots[0].repos[0].path, work)
     // import --yes répare aussi.
     writeFileSync(env.GIT_MOD_CONFIG, 'pas du json')
     assert.equal((await gitMod('import', '--yes')).code, 0)
     assert.equal(readFileSync(`${env.GIT_MOD_CONFIG}.bak`, 'utf8'), 'pas du json')
     assert.equal((await gitMod('status')).code, 0)
+  })
+})
+
+describe('plusieurs racines', () => {
+  const root2 = join(sandbox, 'dev')
+  const tool = join(root2, 'outil')
+
+  before(async () => {
+    mkdirSync(root2, { recursive: true })
+    await exec('git', ['clone', '-q', server, tool])
+  })
+
+  test('ajout d\'une racine, actions sur une racine ou sur toutes', async () => {
+    const add = await gitMod('roots', 'add', `${root2}/`)
+    assert.equal(add.code, 0, add.err)
+    const roots = await gitMod('roots')
+    assert.match(roots.out, new RegExp(`${root}\\s`))
+    assert.match(roots.out, new RegExp(`${root2}\\s+1 suivi\\(s\\) sur 1 dépôt`))
+    const one = await gitMod('status', '--root', root2)
+    assert.match(one.out, /outil/)
+    assert.doesNotMatch(one.out, /\bapp\b/)
+    const all = await gitMod('status')
+    assert.match(all.out, /outil/)
+    assert.match(all.out, /\bapp\b/)
+    // Option sans valeur : erreur, jamais une action élargie à toutes les racines.
+    for (const args of [['merged', '--delete', '-r'], ['pull', '--root=']]) {
+      const res = await gitMod(...args)
+      assert.equal(res.code, 2, args.join(' '))
+      assert.match(res.err, /Indique la racine après --root/)
+    }
+    const noFolder = await gitMod('roots', 'add')
+    assert.equal(noFolder.code, 2)
+    assert.match(noFolder.err, /git-mod roots add <dossier>/)
+    const unknown = await gitMod('status', `--root=${join(sandbox, 'ailleurs')}`)
+    assert.equal(unknown.code, 2)
+    assert.match(unknown.err, /Racine inconnue/)
+  })
+
+  test('scan sans dossier : rescanne toutes les racines', async () => {
+    const res = await gitMod('scan')
+    assert.equal(res.code, 0, res.err)
+    assert.match(res.out, new RegExp(`${root} : 1 dépôt`))
+    assert.match(res.out, new RegExp(`${root2} : 1 dépôt`))
+  })
+
+  test('retirer une racine l\'oublie sans rien supprimer sur le disque', async () => {
+    const res = await gitMod('roots', 'remove', root2)
+    assert.equal(res.code, 0, res.err)
+    assert.match(res.out, /rien n'a été supprimé/)
+    assert.doesNotMatch((await gitMod('roots')).out, new RegExp(root2))
+    assert.equal(existsSync(join(tool, '.git')), true)
+    assert.equal((await gitMod('roots', 'remove', root2)).code, 2)
+  })
+
+  test('une config à une seule racine (version précédente) est reprise puis réécrite au nouveau format', async () => {
+    const repo = { path: work, name: 'app', isIncluded: true, keepsLocal: true, detectedBranch: 'main', detectSource: 'server', manualBranch: '' }
+    writeFileSync(env.GIT_MOD_CONFIG, JSON.stringify({ root, lang: 'fr', repos: [repo], scannedAt: '' }))
+    assert.match((await gitMod('roots')).out, new RegExp(root))
+    assert.equal((await gitMod('scan')).code, 0)
+    const saved = JSON.parse(readFileSync(env.GIT_MOD_CONFIG, 'utf8'))
+    assert.equal(saved.version, 2)
+    assert.equal(saved.roots[0].path, root)
+    // Le réglage du dépôt a survécu à la conversion et au scan.
+    assert.equal(saved.roots[0].repos[0].keepsLocal, true)
   })
 })
 

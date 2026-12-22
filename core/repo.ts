@@ -10,7 +10,8 @@ const NET_TIMEOUT = 120_000
 // Aucune question posée par git (identifiants HTTPS…) : sans terminal, elle attendrait jusqu'au délai.
 const ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: '0' }
 // ssh sans question ni attente sans fin : un serveur injoignable échoue en 15 s au lieu de bloquer.
-const SSH = 'ssh -o ConnectTimeout=15 -o BatchMode=yes'
+// L'app n'accepte que cette valeur (app/src-tauri/src/guard.rs) : les deux doivent rester identiques.
+export const SSH = 'ssh -o ConnectTimeout=15 -o BatchMode=yes'
 
 // Code rendu pour une commande arrêtée au délai, et pour une commande qui n'a pas pu tourner (git introuvable…).
 export const TIMED_OUT = -1
